@@ -2,9 +2,9 @@
 
 **Back up to LTO tape, and get your files back, without the headaches.** OpenLTO is a backup and restore program for Windows and Linux. Pick your folders, pick a tape, and it does the rest. Then it reads everything back to make sure it's right.
 
-[![Watch the introduction](docs/pictures/video.png)](docs/OpenLTO-introduction.mp4)
+https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 
-*Watch the introduction (about a minute and a half). The files, tapes and drive in the video and the pictures are made up.*
+*An introduction, about a minute and a half long. If it doesn't play here, [open the video file](docs/OpenLTO-introduction.mp4). The files, tapes and drive in the video and the pictures are made up.*
 
 ![The Overview screen](docs/pictures/overview.png)
 

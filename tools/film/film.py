@@ -67,11 +67,12 @@ def reel(im,cx,cy,r,full,turn,alpha):
 def cards(kind,t,d):
     im=backdrop().copy(); out=ease((d-t)/.5)
     if kind=='title':
-        a=ease(t/.7)*out; k=t/d; dr=ImageDraw.Draw(im,'RGBA'); lx,rx,y=W/2-560,W/2+560,430
+        # All there from the first frame on, because that's what a player shows until somebody starts it.
+        a=out; k=t/d; dr=ImageDraw.Draw(im,'RGBA'); lx,rx,y=W/2-560,W/2+560,430
         dr.line((lx,y+168,W/2-60,y+292,W/2+60,y+292,rx,y+168),fill=(150,112,116,int(255*a)),width=5,joint='curve')
         reel(im,lx,y,170,1-.35*k,t*2.6,a); reel(im,rx,y,170,.12+.35*k,t*3.1,a)
-        g=logo(150); im.paste(g,(W//2-75,int(270-20*(1-soft(t/.8)))),g.getchannel('A').point(lambda v:int(v*a)))
-        text(im,(W/2,520),'OpenLTO',font('seguisb',118),alpha=ease((t-.3)/.6)*out); text(im,(W/2,830),'Tape backup for Windows and Linux',font('segoeui',50),(226,212,236),ease((t-.8)/.7)*out)
+        g=logo(150); im.paste(g,(W//2-75,270),g.getchannel('A').point(lambda v:int(v*a)))
+        text(im,(W/2,520),'OpenLTO',font('seguisb',118),alpha=a); text(im,(W/2,830),'Tape backup for Windows and Linux',font('segoeui',50),(226,212,236),a)
     elif kind=='more':
         text(im,(W/2,170),'And there’s more',font('seguisb',72),alpha=ease(t/.5)*out)
         L=['Backups that span several tapes','A second copy on another tape','Automatic backups on a schedule','Files that other programs have open','Previews of your photos and videos','Copy a tape, even with one drive','Recover tapes from Uranium Backup','The same data in Windows and Linux']
@@ -137,7 +138,7 @@ if __name__=='__main__':
         for x in sys.argv[5:]: frame(int(float(x)*FPS)).save(f'{OUT}-{x}.png')
         sys.exit()
     here=os.path.dirname(os.path.abspath(__file__)); subprocess.run([os.environ.get('NUMPY_PYTHON',sys.executable),here+'/music.py',OUT+'.wav',str(TOTAL)],check=True)
-    p=subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',OUT+'.wav','-c:v','libx264','-preset','slow','-crf','21','-tune','animation','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-shortest','-movflags','+faststart','-metadata','title=OpenLTO: an introduction',OUT],stdin=subprocess.PIPE)
+    p=subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',OUT+'.wav','-c:v','libx264','-preset','slow','-crf','23','-tune','animation','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-shortest','-movflags','+faststart','-metadata','title=OpenLTO: an introduction',OUT],stdin=subprocess.PIPE)
     with Pool(24,init,(bad,)) as pool:
         for b in pool.imap(raw,range(int(TOTAL*FPS)),8): p.stdin.write(b)
     p.stdin.close(); p.wait(); print('done',os.path.getsize(OUT)//1000,'KB')
