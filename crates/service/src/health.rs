@@ -64,6 +64,8 @@ pub type Health = BTreeMap<String, Vec<Point>>;
 const SET: u64 = 2_472_960;
 /// With less than this, a grade would say more about chance than about the tape.
 const ENOUGH: u64 = 4_000_000_000;
+/// As much as the usual full test. That's more than twice along the whole tape, so what came before says nothing new.
+const LATELY: u64 = 45_000_000_000;
 /// Enough to have been along the whole tape at least once.
 const PLENTY: u64 = 20_000_000_000;
 const MOST: usize = 1000;
@@ -114,11 +116,85 @@ impl Point {
         }
     }
 
-    fn grade(&self) -> Option<Grade> {
-        (self.wrote >= ENOUGH && self.twice.is_some()).then(|| {
-            grade(&Tested { rewrites: self.twice.map(|t| t * PIECES), write_retries: self.write_retries, read_retries: self.read_retries, read_again: self.read_again, failed_reads: self.failed, ..Tested::default() })
-        })
+    fn read_tries(&self) -> u64 {
+        // The drive counts the same thing in two places.
+        self.read_retries.unwrap_or(0).max(self.read_again.unwrap_or(0))
     }
+}
+
+/// How a tape did lately, in all kinds of jobs together. Larger ones count for more.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Lately {
+    /// Nothing if there wasn't enough data to tell.
+    pub grade: Option<&'static str>,
+    pub twice: Option<f64>,
+    pub retries: u64,
+    pub corrections: Option<f64>,
+    pub failed: u64,
+    pub wrote: u64,
+    pub read: u64,
+    /// How many jobs of each kind wrote that much.
+    pub jobs: BTreeMap<String, u64>,
+    #[serde(skip)]
+    order: Option<Grade>,
+}
+
+/// Goes back from the newest job until there's as much data as in a full test: once for writing, and once for reading.
+pub fn lately(points: &[Point]) -> Lately {
+    let mut l = Lately::default();
+    let (mut twice, mut corrections, mut corrected) = (0.0, 0.0, 0u64);
+    for p in points.iter().rev() {
+        let (writing, reading) = (l.wrote < LATELY, l.read < LATELY);
+        if !writing && !reading {
+            break;
+        }
+        l.failed += p.failed.unwrap_or(0);
+        if let (true, true, Some(t)) = (writing, p.wrote > 0, p.twice) {
+            twice += t * p.wrote as f64;
+            l.wrote += p.wrote;
+            l.retries += p.write_retries.unwrap_or(0);
+            *l.jobs.entry(p.kind.clone()).or_default() += 1;
+        }
+        if reading && (p.read > 0 || p.read_tries() > 0) {
+            l.read += p.read;
+            l.retries += p.read_tries();
+            if let Some(c) = p.corrections {
+                corrections += c * p.read as f64;
+                corrected += p.read;
+            }
+        }
+    }
+    l.twice = (l.wrote > 0).then(|| twice / l.wrote as f64);
+    l.corrections = (corrected > 0).then(|| corrections / corrected as f64);
+    l.order = if l.failed > 0 {
+        Some(Grade::Poor)
+    } else if l.wrote >= ENOUGH {
+        Some(grade(&Tested { rewrites: l.twice.map(|t| t * PIECES), write_retries: Some(l.retries), ..Tested::default() }))
+    } else {
+        // Reading alone can show that a tape has problems, but not that it's a good one to write to.
+        (l.retries > 0 && l.wrote + l.read >= ENOUGH).then_some(Grade::Fair)
+    };
+    l.grade = l.order.map(Grade::name);
+    l
+}
+
+/// The real tapes on the list that OpenLTO knows enough about, the best one first.
+pub fn compared(library: &Library) -> Vec<(KnownTape, Lately)> {
+    let all = library.health();
+    let mut found: Vec<_> = library.tapes().into_iter().filter(|t| t.real).filter_map(|t| {
+        let l = lately(all.get(&t.serial)?);
+        (l.order.is_some() || l.wrote + l.read >= ENOUGH).then_some((t, l))
+    }).collect();
+    found.sort_by(|(_, a), (_, b)| best_first(a, b));
+    found
+}
+
+fn best_first(a: &Lately, b: &Lately) -> std::cmp::Ordering {
+    let known = |l: &Lately| l.order.unwrap_or(Grade::Unknown);
+    // Next to nothing is as good as nothing: then error correction decides.
+    let share = |l: &Lately| l.twice.map_or(u64::MAX, |t| (t * 1000.0).round() as u64);
+    let fixes = |l: &Lately| l.corrections.unwrap_or(f64::MAX);
+    known(a).cmp(&known(b)).then(share(a).cmp(&share(b))).then(a.retries.cmp(&b.retries)).then(fixes(a).total_cmp(&fixes(b)))
 }
 
 /// Adds one from the history, unless it's there already.
@@ -167,6 +243,17 @@ fn together(a: &Point, b: &Point) -> Point {
     }
 }
 
+/// The same as text, for the report.
+pub fn list(library: &Library) -> String {
+    let gb = |n: u64| n as f64 / 1e9;
+    let line = |(t, l): (KnownTape, Lately)| {
+        let written = l.twice.map_or(String::new(), |s| format!("{:.1}% rewritten in {:.0} GB, ", s * 100.0, gb(l.wrote)));
+        let corrected = l.corrections.map_or(String::new(), |c| format!(", {c:.0} of 1,000 pieces corrected in {:.0} GB read", gb(l.read)));
+        format!("  {:<11}{} ({}): {written}{} retries{corrected}\n", l.grade.unwrap_or("not known"), t.name, t.serial, l.retries)
+    };
+    compared(library).into_iter().map(line).collect()
+}
+
 fn middle(mut all: Vec<f64>) -> Option<f64> {
     all.sort_by(f64::total_cmp);
     all.get(all.len() / 2).copied()
@@ -209,22 +296,15 @@ fn unread_since(tape: &KnownTape, points: &[Point], first: Option<i64>) -> Optio
 /// Every real tape on the list, and any others OpenLTO has used before, such as for a test.
 pub fn tapes(library: &Library) -> Value {
     let (all, records, months) = (library.health(), library.activity(), library.settings().remind);
-    let newest = |points: &[Point]| -> Vec<Value> {
-        points.iter().rev().take(200).map(|p| {
-            let mut v = json!(p);
-            v["grade"] = json!(p.grade().map(Grade::name));
-            v
-        }).collect()
-    };
-    let graded = |points: &[Point]| points.iter().rev().find_map(Point::grade).map(Grade::name);
+    let newest = |points: &[Point]| -> Vec<Value> { points.iter().rev().take(200).map(|p| json!(p)).collect() };
     let mut found = json!({});
     for (serial, points) in &all {
-        found[serial] = json!({ "grade": graded(points), "points": newest(points), "read": null, "notes": [] });
+        found[serial] = json!({ "lately": lately(points), "points": newest(points), "read": null, "notes": [] });
     }
     for t in library.tapes().iter().filter(|t| t.real) {
         let points = all.get(&t.serial).map_or(&[][..], |p| p);
         let first = records.iter().filter(|r| r.kind == "backup" && r.tape == t.serial && r.done.files > 0 && r.started >= t.made).map(|r| r.started).min();
-        found[&t.serial] = json!({ "grade": graded(points), "points": newest(points), "read": unread_since(t, points, first), "notes": notes(t, points, first, months, now()) });
+        found[&t.serial] = json!({ "lately": lately(points), "points": newest(points), "read": unread_since(t, points, first), "notes": notes(t, points, first, months, now()) });
     }
     found
 }
@@ -259,10 +339,39 @@ mod tests {
 
     #[test]
     fn grades_need_enough_data() {
-        let p = |wrote, twice| Point { wrote, twice: Some(twice), ..Point::default() };
-        assert_eq!(p(1_000_000_000, 0.0).grade(), None);
-        assert_eq!(p(50_000_000_000, 0.02).grade(), Some(Grade::Good));
-        assert_eq!(Point { read_again: Some(2), ..p(50_000_000_000, 0.0) }.grade(), Some(Grade::Fair));
+        const GB: u64 = 1_000_000_000;
+        let p = |kind: &str, gb, twice| Point { kind: kind.into(), wrote: gb * GB, twice: Some(twice), ..Point::default() };
+        let grade = |points: &[Point]| lately(points).grade;
+        assert_eq!(grade(&[]), None);
+        assert_eq!(grade(&[p("backup", 1, 0.0)]), None);
+        assert_eq!(grade(&[p("backup", 2, 0.0), p("backup", 3, 0.0)]), Some("excellent"), "together it's enough");
+        assert_eq!(grade(&[p("test", 50, 0.02)]), Some("good"));
+        assert_eq!(grade(&[Point { read_again: Some(2), ..p("test", 50, 0.0) }]), Some("fair"));
+    }
+
+    #[test]
+    fn every_kind_of_job_counts() {
+        const GB: u64 = 1_000_000_000;
+        let wrote = |kind: &str, gb, twice| Point { kind: kind.into(), wrote: gb * GB, twice: Some(twice), ..Point::default() };
+        let read = |gb, tries, corrections| Point { kind: "restore".into(), read: gb * GB, read_retries: Some(tries), corrections: Some(corrections), ..Point::default() };
+        // One small bad backup after a good full test hardly changes anything, and a large one does.
+        let l = lately(&[wrote("test", 50, 0.0), wrote("backup", 1, 0.2)]);
+        assert_eq!((l.grade, l.wrote, &l.jobs), (Some("excellent"), 51 * GB, &BTreeMap::from([("test".into(), 1), ("backup".into(), 1)])));
+        assert_eq!(lately(&[wrote("test", 50, 0.0), wrote("backup", 40, 0.2)]).grade, Some("fair"));
+        // After a full test's worth of data, what came before doesn't count anymore.
+        assert_eq!(lately(&[wrote("test", 50, 0.3), wrote("test", 50, 0.0)]).grade, Some("excellent"));
+        // Trouble while reading, for a tape that was fine to write.
+        let bad = lately(&[wrote("test", 50, 0.0), read(10, 3, 100.0), read(30, 0, 200.0)]);
+        assert_eq!((bad.grade, bad.retries, bad.corrections), (Some("fair"), 3, Some(175.0)));
+        assert_eq!(lately(&[wrote("test", 50, 0.0), read(10, 3, 100.0), read(50, 0, 200.0)]).grade, Some("excellent"), "so much was read without trouble since then");
+        assert_eq!(lately(&[wrote("test", 50, 0.0), Point { failed: Some(1), ..read(1, 0, 1.0) }]).grade, Some("poor"));
+        // The best one first. Error correction decides between tapes where hardly anything was rewritten.
+        let both = |twice, corrections| lately(&[wrote("backup", 10, twice), read(10, 0, corrections)]);
+        let mut all = [lately(&[read(100, 0, 1.0)]), both(0.02, 40.0), both(0.0, 180.0), bad.clone(), both(0.0002, 50.0)];
+        all.sort_by(best_first);
+        assert_eq!(all.iter().map(|l| (l.grade, l.corrections)).collect::<Vec<_>>(), [(Some("excellent"), Some(50.0)), (Some("excellent"), Some(180.0)), (Some("good"), Some(40.0)), (Some("fair"), Some(175.0)), (None, Some(1.0))]);
+        // Only read: that can't show that it's good.
+        assert_eq!((lately(&[read(100, 0, 50.0)]).grade, lately(&[read(100, 1, 50.0)]).grade), (None, Some("fair")));
     }
 
     #[test]

@@ -5,7 +5,7 @@ const TAPE_ORDER = {
   name: t => t.name.toLowerCase(), grade: t => { const i = Object.keys(GRADES).indexOf(gradeOf(t)); return i < 0 ? null : i; }, holds: t => t.used.bytes, free: t => t.program ? null : t.free, written: t => t.written, kept: t => t.kept.toLowerCase() || null,
 };
 /** From the newest job with enough data, which can be a backup or a full test. */
-const gradeOf = t => healthOf(t.serial)?.grade || data.tested.find(x => x.serial === t.serial)?.grade;
+const gradeOf = t => healthOf(t.serial)?.lately.grade || data.tested.find(x => x.serial === t.serial)?.grade;
 const kindOf = t => t.program ? 'other' : t.used.files ? 'ours' : 'blank';
 
 /** The tapes the list shows, in its order. */

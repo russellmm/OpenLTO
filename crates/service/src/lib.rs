@@ -224,6 +224,8 @@ impl Service {
                 "tapes": l.tapes(),
                 "activity": l.activity(),
                 "tested": quality::tapes(l),
+                // The best tape first.
+                "compared": health::compared(l).iter().map(|(t, _)| &t.serial).collect::<Vec<_>>(),
                 "health": health::tapes(l),
                 "settings": l.settings(),
                 "keys": l.real.keys.list(),

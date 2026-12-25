@@ -47,7 +47,7 @@
 
 ![The list of tapes](docs/pictures/tapes.png)
 
-- Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and retry.
+- Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and retry. Every backup, check, restore and test counts, without any extra work for the drive.
 - See how a tape does over the years, and get a warning when it's doing worse than usual.
 - Get a reminder when a tape hasn't been checked in a long time.
 - Watch the drive's temperature, errors and hours of use, and know when it needs cleaning.
@@ -90,7 +90,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
 ```
-sudo apt install ./openlto_1.0.5_amd64.deb
+sudo apt install ./openlto_*_amd64.deb
 ```
 
 It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. For other systems, there's a `.tar.gz` with the same files and a short README.

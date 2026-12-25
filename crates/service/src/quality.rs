@@ -78,18 +78,6 @@ pub fn tapes(library: &Library) -> Value {
     found.into_iter().map(|f| f.3).collect()
 }
 
-/// The same as text, for the report.
-pub fn list(library: &Library) -> String {
-    let all = tapes(library);
-    let lines = all.as_array().into_iter().flatten().map(|t| {
-        let (newest, tests) = (&t["tests"][0], t["tests"].as_array().map_or(0, Vec::len));
-        let share = newest["twice"].as_f64().map_or("not known".into(), |s| format!("{:.1}%", s * 100.0));
-        let gb = newest["bytes"].as_f64().unwrap_or(0.0) / 1e9;
-        format!("  {:<11}{} ({}): {share} rewritten in {gb:.0} GB, {tests} test{}\n", t["grade"].as_str().unwrap_or_default(), t["name"].as_str().unwrap_or_default(), t["serial"].as_str().unwrap_or_default(), if tests == 1 { "" } else { "s" })
-    });
-    lines.collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

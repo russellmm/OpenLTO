@@ -1329,7 +1329,7 @@ fn how_a_tape_does_over_time() {
     let p = h["points"][0].clone();
     assert_eq!((&p["kind"], &p["name"], &p["when"], &p["wrote"], &p["read"], &p["whole"]), (&json!("backup"), &json!("Things"), &r["started"], &json!(60_000_006), &json!(60_000_006), &json!(false)), "{h:#}");
     assert!((p["twice"].as_f64().unwrap() - 19.0 / 192.0).abs() < 0.001 && p["corrections"].as_f64().unwrap() > 400.0 && p["hottest"].as_u64().unwrap() > 20, "{p:#}");
-    assert_eq!((&h["grade"], &h["notes"], &h["read"]), (&json!(null), &json!([]), &r["started"]), "that was too little for a grade");
+    assert_eq!((&h["lately"]["grade"], &h["notes"], &h["read"]), (&json!(null), &json!([]), &r["started"]), "that was too little for a grade");
     std::thread::sleep(Duration::from_millis(1100));
     b.ask("check", json!({ "tape": "REAL1" }));
     let c = b.wait();

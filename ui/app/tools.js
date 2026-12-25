@@ -83,15 +83,28 @@ const orUnknown = n => n == null ? 'Not known' : number(n);
 /** How often the drive had to stop and try again in a test. */
 const retries = t => t.write_retries == null && t.read_retries == null && t.read_again == null ? null : (t.write_retries || 0) + Math.max(t.read_retries || 0, t.read_again || 0);
 
-/** The least and most that was written twice in a tape's tests, if they're far apart. */
+/** The least and most that was written twice in a tape's last two tests, if they're far apart. */
 function differs(x) {
-  const all = x.tests.map(t => t.twice).filter(n => n != null), low = Math.min(...all), high = Math.max(...all);
+  const all = (x?.tests || []).slice(0, 2).map(t => t.twice).filter(n => n != null), low = Math.min(...all), high = Math.max(...all);
   return all.length > 1 && high - low > .05 ? [low, high] : null;
 }
+const perThousand = n => n < 10 ? n.toFixed(1) : number(Math.round(n));
+/** Which jobs a grade comes from. */
+const basedOn = l => {
+  const jobs = [l.jobs.test && (l.jobs.test === 1 ? 'full test' : `${l.jobs.test} full tests`), l.jobs.backup && count(l.jobs.backup, 'backup'), l.jobs.copy && (l.jobs.copy === 1 ? '1 copy' : `${l.jobs.copy} copies`)].filter(Boolean);
+  const text = !jobs.length ? 'reading only' : jobs.length < 3 ? jobs.join(' and ') : `${jobs.slice(0, -1).join(', ')} and ${jobs.at(-1)}`;
+  return `${text[0].toUpperCase()}${text.slice(1)}, ${size(l.wrote || l.read)}`;
+};
+const gradeWord = g => g ? html`<span class="grade ${GRADES[g][0]}">${GRADES[g][1]}</span>` : html`<span class="soft">Not known</span>`;
 function compareTool() {
-  if (!data.tested.length) return '';
-  return html`<section class="card tool all" data-key="compare"><div class="row">${icon('tapes')}<h2>How good your tapes are</h2></div><p class="soft">The best tape is at the top, based on its latest full test. To compare tapes, use the 50 GB test, which covers the whole tape. Results can vary, so test a tape again before you stop using it.</p>
-    ${grid('quality', [{ id: 'tape', name: 'Tape' }, { id: 'grade', name: 'Grade' }, { id: 'twice', name: 'Rewritten', cls: 'num' }, { id: 'retries', name: 'Retries', cls: 'num hide' }, { id: 'write', name: 'Writing', cls: 'num hide' }, { id: 'read', name: 'Reading', cls: 'num hide' }, { id: 'size', name: 'Test', cls: 'num hide' }, { id: 'go', name: '', min: 80 }], data.tested.map(x => { const t = x.tests[0]; return html`<tr data-key="${x.serial}"><td><span class="file">${icon('tapes')}<span class="beside-name"><b>${x.name}</b>${differs(x) ? html`<small>Results vary a lot, so test it again</small>` : ''}</span></span></td><td><span class="grade ${GRADES[x.grade][0]}">${GRADES[x.grade][1]}</span></td><td class="num">${share100(t.twice)}</td><td class="num hide">${orUnknown(retries(t))}</td><td class="num hide">${speeds(t.write_range, t.write)}</td><td class="num hide">${speeds(t.read_range, t.read)}</td><td class="num hide">${size(t.bytes)}</td><td class="num"><button class="link" data-tested="${x.serial}">Details</button></td></tr>`; }), 'files tight tapelist')}</section>`;
+  if (!data.compared.length) return '';
+  const row = serial => {
+    const l = healthOf(serial).lately, x = data.tested.find(x => x.serial === serial), t = x?.tests[0], none = '–';
+    return html`<tr data-key="${serial}"><td><span class="file">${icon('tapes')}<span class="beside-name"><b>${data.tapes.find(t => t.serial === serial)?.name || serial}</b>${differs(x) ? html`<small>Results vary a lot, so test it again</small>` : ''}</span></span></td><td>${gradeWord(l.grade)}</td><td class="num">${l.wrote ? share100(l.twice) : none}</td><td class="num hide">${number(l.retries)}</td><td class="num hide">${l.corrections == null ? none : perThousand(l.corrections)}</td><td class="num hide wide">${t ? speeds(t.write_range, t.write) : none}</td><td class="num hide wide">${t ? speeds(t.read_range, t.read) : none}</td><td class="hide path">${basedOn(l)}</td><td class="num"><button class="link" data-health="${serial}">Details</button></td></tr>`;
+  };
+  return html`<section class="card tool all" data-key="compare"><div class="row">${icon('tapes')}<h2>How good your tapes are</h2></div><p class="soft">The best tape is at the top. The grade comes from the tape’s latest backups, copies and full tests, and from any trouble reading it. A backup only uses part of a tape, so run a 50 GB full test to check all of it. Results can vary, so test a tape again before you stop using it.</p>
+    ${grid('quality', [{ id: 'tape', name: 'Tape' }, { id: 'grade', name: 'Grade' }, { id: 'twice', name: 'Rewritten', cls: 'num' }, { id: 'retries', name: 'Retries', cls: 'num hide' }, { id: 'fixes', name: 'Corrected', cls: 'num hide' }, { id: 'write', name: 'Writing', cls: 'num hide wide' }, { id: 'read', name: 'Reading', cls: 'num hide wide' }, { id: 'based', name: 'Based on', cls: 'hide path' }, { id: 'go', name: '', min: 80 }], data.compared.map(row), 'files tight tapelist')}
+    <p class="soft hint">Rewritten: the drive checks data right after writing it, and rewrites anything weak. Retries: the drive had to stop, go back and try again. Corrected: how much data, out of every 1,000 pieces, needed extra error correction. <span class="wide">Writing and Reading: speeds from the latest full test.</span></p></section>`;
 }
 /** How much was written twice, from the start of the test to its end. */
 function alongTheWay(t) {
@@ -110,7 +123,7 @@ function testedDialog(serial) {
     <h3>Newest test, ${when(t.when)}</h3><dl class="lines">${row('Rewritten', share100(t.twice), 'The drive checks data right after writing it, and rewrites anything weak. Under 1% is excellent, under 5% is good, and 15% or more is poor.')}
       ${t.took ? row('Tape used', `${size(t.took)} for ${size(t.bytes)}`) : ''}
       ${row('Retries', orUnknown(again), 'How many times the drive had to stop, go back and try again. This should be 0.')}
-      ${t.corrections == null ? '' : row('Corrected while reading', `${t.corrections < 10 ? t.corrections.toFixed(1) : number(Math.round(t.corrections))} per 1,000`, 'How much data needed extra error correction. Every tape needs some, so this is only useful for comparing your tapes.')}
+      ${t.corrections == null ? '' : row('Corrected while reading', `${perThousand(t.corrections)} per 1,000`, 'How much data needed extra error correction. Every tape needs some, so this is only useful for comparing your tapes.')}
       ${row('Writing', speeds(t.write_range, t.write), t.write_range ? `${rate(t.write)} on average, including starts and stops.` : 'Average, including starts and stops.')}${row('Reading', speeds(t.read_range, t.read), t.read_range ? `${rate(t.read)} on average, including starts and stops.` : 'Average, including starts and stops.')}</dl>
     ${t.bytes < PASS ? html`<p class="soft">This test only reached about the first ${Math.round(t.bytes / PASS * 100)}% of the tape’s length. A 50 GB test goes along all of it.</p>` : ''}${alongTheWay(t)}
     ${life.length ? html`<h3>Lifetime totals before this test</h3><dl class="lines">${life}</dl><p class="soft">These totals come from the chip in the cartridge, so they include every drive the tape has been used in.</p>` : html`<p class="soft">Test this tape again to see its age, how much it’s been used, and how it did at each point in the test.</p>`}

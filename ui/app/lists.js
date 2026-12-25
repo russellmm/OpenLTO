@@ -11,7 +11,7 @@ const totalWidth = (cols, w) => cols.reduce((s, c) => s + (c.fixed || w[c.id] ||
  */
 function grid(id, cols, lines, cls = '') {
   const w = widthsOf(id), last = cols.at(-1);
-  return html`<div class="grid" data-key="${id}"><table class="${cls} ${w ? 'sized' : ''}" data-grid="${id}" style="${w ? `width:${totalWidth(cols, w)}px` : ''}"><colgroup>${cols.map(c => html`<col class="${/\bhide\b/.test(c.cls) ? 'hide' : ''}" style="${c.fixed ? `width:${c.fixed}px` : w?.[c.id] && c !== last ? `width:${w[c.id]}px` : ''}">`)}</colgroup>
+  return html`<div class="grid" data-key="${id}"><table class="${cls} ${w ? 'sized' : ''}" data-grid="${id}" style="${w ? `width:${totalWidth(cols, w)}px` : ''}"><colgroup>${cols.map(c => html`<col class="${(c.cls || '').match(/\b(hide|wide)\b/g)?.join(' ') || ''}" style="${c.fixed ? `width:${c.fixed}px` : w?.[c.id] && c !== last ? `width:${w[c.id]}px` : ''}">`)}</colgroup>
     <tr>${cols.map(c => html`<th class="${c.cls || ''}" data-col="${c.id}" data-min="${c === last ? c.min || 90 : ''}" data-fixed="${c.fixed || ''}" ${c.sorted ? raw(`aria-sort="${c.sorted}"`) : ''}>${c.title ?? c.name}${c.fixed || c === last ? '' : grip(c.id, c.name)}</th>`)}</tr>${lines}</table></div>`;
 }
 /** A box at the top of a column of boxes. `state` is on, some or off. */
@@ -52,15 +52,16 @@ const roomFor = list => list.parentElement.clientWidth - 8;
 function setWidths(list, w) {
   const heads = $$('[data-col]', list), cols = $$('col', list);
   heads.forEach((h, i) => { if (!h.dataset.fixed && i < heads.length - 1) cols[i].style.width = `${w[h.dataset.col]}px`; });
-  list.style.width = `${heads.reduce((s, h) => s + (+h.dataset.fixed || w[h.dataset.col] || 120), 0)}px`;
+  list.style.width = `${heads.reduce((s, h) => s + (h.offsetWidth ? +h.dataset.fixed || w[h.dataset.col] || 120 : 0), 0)}px`;
 }
 /** In a window that's smaller than when somebody chose the widths, all columns get narrower by the same share. */
 function fitLists() {
   if (matchMedia('(max-width:820px)').matches) return;
   for (const list of $$('table.sized')) {
-    const w = widthsOf(list.dataset.grid), heads = $$('[data-col]', list), fixed = heads.reduce((s, h) => s + (+h.dataset.fixed || 0), 0);
+    const w = widthsOf(list.dataset.grid), all = $$('[data-col]', list), heads = all.filter(h => h.offsetWidth), fixed = heads.reduce((s, h) => s + (+h.dataset.fixed || 0), 0);
     const sum = heads.reduce((s, h) => s + (h.dataset.fixed ? 0 : w?.[h.dataset.col] || 120), 0), share = (roomFor(list) - fixed) / sum;
-    if (w && share > 0 && share < 1) setWidths(list, Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Math.max(NARROWEST, Math.floor(v * share))])));
+    // Some columns aren't shown in a narrow window, and leave theirs to the others.
+    if (w && share > 0 && (share < 1 || heads.length < all.length)) setWidths(list, Object.fromEntries(Object.entries(w).map(([k, v]) => [k, Math.max(NARROWEST, Math.floor(v * Math.min(share, 1)))])));
   }
 }
 addEventListener('resize', () => { if (data) draw(); });

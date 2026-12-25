@@ -98,9 +98,9 @@ pub fn save_report(library: &Library, path: &Path) -> Answer {
         Some((when, lines)) => format!("\nLast full test, {when}\n{}", lines.lines().map(|l| format!("  {l}\n")).collect::<String>()),
         None => "\nNo full test yet.\n".into(),
     };
-    let tapes = crate::quality::list(library);
+    let tapes = crate::health::list(library);
     if !tapes.is_empty() {
-        text += &format!("\nTested tapes, best first\n{tapes}");
+        text += &format!("\nHow the tapes did lately, best first\n{tapes}");
     }
     if cfg!(windows) {
         text = text.replace('\n', "\r\n");
