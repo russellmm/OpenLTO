@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.1.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.2.0):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -110,6 +110,7 @@
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
+| Help: how OpenLTO and LTO tapes work, with a search | Done | 30 topics, written in plain English (1.2.0) |
 | Light and dark | Done | |
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
 | Windows and Linux on the same computer use the same data | Done | Tried with WSL, not on a real Linux system |

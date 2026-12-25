@@ -24,6 +24,7 @@ async function after() {
   await s('tools', `$('#dialog').close(); go('tools')`);
   await s('compare', `$('#dialog').close(); go('tools'); await pause(500); $('[data-key=compare]').scrollIntoView({ block: 'center' })`);
   await s('restore', `go('restore'); await pause(900); const b = backups[0]; view.group = b.job; await openPlace(b.tape, b.path); await openPlace(b.tape, b.path + '/M/Photos/2026/Iceland'); shown.entries.filter(e => !e.file || /62(10|13|16)\\.jpg/.test(e.name)).slice(0, 4).forEach(e => restoreToo(b.tape, e)); draw()`);
+  await s('help', `HELP_CLICKS.help('grades')`);
   await s('light', `await set({ theme: 'light' }); go('overview')`);
   await p.close();
 }

@@ -1,6 +1,6 @@
 // What happens when somebody clicks, and keeping up with what OpenLTO is doing.
 let data = null;
-const view = { screen: 'overview', making: false, step: 0, part: 'folders', find: '', tape: '', tapeSort: 'name', tapeDown: false, tapeFind: '', tapeKind: 'all', query: '', by: 'job', group: '', to: 'original', folder: '', existing: 'both' };
+const view = { screen: 'overview', making: false, step: 0, part: 'folders', find: '', tape: '', tapeSort: 'name', tapeDown: false, tapeFind: '', tapeKind: 'all', query: '', by: 'job', group: '', to: 'original', folder: '', existing: 'both', help: '', helpFind: '' };
 
 function draw() {
   if (!data) return;
@@ -13,7 +13,7 @@ function draw() {
   fitLists();
   $$('[data-mark]').forEach(x => { x.indeterminate = x.dataset.mark === 'some'; });
 }
-const go = screen => { view.screen = screen; draw(); $('#main').scrollTop = 0; if (screen === 'restore') browse(); if (screen === 'files') lookUp(); if (screen === 'settings') loadDataState(); };
+const go = screen => { view.screen = screen; if (screen === 'help') view.help = view.helpFind = ''; draw(); $('#main').scrollTop = 0; if (screen === 'restore') browse(); if (screen === 'files') lookUp(); if (screen === 'settings') loadDataState(); };
 
 /* ---------- keeping up ---------- */
 let polling = false;
@@ -161,7 +161,7 @@ const find = () => later(async () => { const q = view.find; if (!q.trim()) retur
 
 /* ---------- clicks ---------- */
 const CLICKS = {
-  ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS, ...WEB_CLICKS,
+  ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS, ...WEB_CLICKS, ...HELP_CLICKS,
   // Clicked again, the menu leads back to the list.
   go: v => { if (v === 'backup') { if (view.screen === 'backup') view.making = false; if (!folders.has('')) open(''); } go(v); }, allbackups: () => { view.making = false; go('backup'); }, goon: () => { view.making = true; go('backup'); }, ask: v => ASK[v](), close: () => $('#dialog').close(), stop: async () => { $('#dialog').close(); await call('stop'); if (data.job) { data.job.stopping = true; draw(); } },
   new: () => { view.making = true; plan = { ...fresh(), check: data.settings.check }; view.step = 0; view.part = 'folders'; view.find = ''; recount(); open(''); go('backup'); },
@@ -238,6 +238,7 @@ const INPUTS = {
   system: t => { plan.system = t.checked; recount(); }, hidden: t => { plan.hidden = t.checked; recount(); }, check: t => { plan.check = t.checked; draw(); },
   only: () => { plan.everything = false; draw(); }, whole: () => { plan.everything = true; draw(); }, again: t => { plan.again = t.checked; draw(); },
   where: t => { view.to = t.value; draw(); }, folder: t => { view.folder = t.value; draw(); }, existing: t => { view.existing = t.value; },
+  helpfind: t => { view.helpFind = t.value; draw(); },
   tapefind: t => { view.tapeFind = t.value; draw(); }, tapekind: t => { view.tapeKind = t.value; draw(); },
   remind: t => set({ remind: +t.value }),
   copymemory: sayRounds,

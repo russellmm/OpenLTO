@@ -192,7 +192,7 @@ fn answer(mut s: TcpStream, service: &Home, port: u16) -> std::io::Result<()> {
     let kind = match path {
         "/" | "/index.html" => "text/html",
         "/style.css" => "text/css",
-        "/basics.js" | "/lists.js" | "/online.js" | "/choose.js" | "/screens.js" | "/files.js" | "/tools.js" | "/tapes.js" | "/health.js" | "/keys.js" | "/previews.js" | "/space.js" | "/labels.js" | "/copy.js" | "/data.js" | "/app.js" => "text/javascript",
+        "/basics.js" | "/lists.js" | "/online.js" | "/choose.js" | "/screens.js" | "/files.js" | "/tools.js" | "/tapes.js" | "/health.js" | "/keys.js" | "/previews.js" | "/space.js" | "/labels.js" | "/copy.js" | "/data.js" | "/help.js" | "/app.js" => "text/javascript",
         _ => return reply("404 Not Found", "text/plain", b""),
     };
     let file = if path == "/" { "index.html" } else { &path[1..] };

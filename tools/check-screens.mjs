@@ -25,12 +25,15 @@ try {
   const look = `const box = e => { const r = e?.getBoundingClientRect(); return r ? [Math.round(r.width), Math.round(r.height)] : [0, 0]; };`;
   const say = (what, w, why) => { bad++; console.log(`${what} at ${w}: ${why}`); };
   console.log('Screens:', screens.join(', '));
-  if (screens.length < 9) say('The menu', '', 'there should be 9 screens');
+  if (screens.length < 10) say('The menu', '', 'there should be 10 screens');
   for (const [w, h] of [[560, 700], [900, 700], [1100, 760], [1280, 860], [1281, 860], [1500, 1000], [1920, 1080]]) {
     await ask('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
     for (const s of screens) {
       const r = await js(`go('${s}'); await pause(200); ${look} const p = $('#main > *') || $('main > *'); return { page: box(p), text: (p?.innerText || '').trim().length, over: document.documentElement.scrollWidth - innerWidth }`);
       if (r.page[0] < 200 || r.page[1] < 80 || r.text < 20) say(s, w, `nothing to see: ${JSON.stringify(r)}`); else if (r.over > 1) say(s, w, `${r.over} pixels too wide`);
+    }
+    for (const [id, text, over] of await js(`return HELP.map(t => { HELP_CLICKS.help(t.id); const a = $('article'); return [t.id, a.innerText.length, Math.max(document.documentElement.scrollWidth - innerWidth, $('#main').scrollWidth - $('#main').clientWidth)]; })`)) {
+      if (text < 300) say(`help about ${id}`, w, 'nothing to read'); else if (over > 1) say(`help about ${id}`, w, `${over} pixels too wide`);
     }
     for (const [name, code] of [['history of a tape', `healthDialog('PRETEND01')`], ['wide dialog', `dialog(html\`<h2>Test</h2><p>Some text in here</p>\`, true)`], ['small dialog', `dialog(html\`<h2>Test</h2><p>Some text in here</p>\`)`]]) {
       const r = await js(`${code}; await pause(150); ${look} const d = $('#dialog'), b = box(d), t = d.innerText.length; d.close(); return { b, t, over: b[0] - innerWidth }`);

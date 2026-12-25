@@ -92,6 +92,12 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 - Add any LTFS tape, from any program, and restore files from it.
 - Restore files from tapes written by **Uranium Backup** (tried with version 9.8.3), or copy such a tape to a regular LTFS tape.
 
+### Learn how it works
+
+![The Help screen](docs/pictures/help.png)
+
+The Help screen explains OpenLTO and LTO tapes in plain English: what "Verified" means, what the grades say about a tape, how warm a drive may get, why the tape stops and winds, how to store tapes, and more. You can search it, and it works without an internet connection.
+
 ### Use it in Windows and Linux
 
 Settings shows how much space OpenLTO's own data takes (about 300 MB for a million files on tape), and lets you move it to another drive. If your computer runs both Windows and Linux, both can use the same data. Keep OpenLTO up to date on both: an older version doesn't open what a newer one wrote. A second OpenLTO can't open it at the same time, so nothing gets mixed up.
