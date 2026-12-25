@@ -68,7 +68,7 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 
 ![The list of tapes](docs/pictures/tapes.png)
 
-- Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and how often it had to retry. The limits come from HP's figures for LTO-6 and from published measurements, where there are any: under 1% rewritten is excellent, over 5% is more than it should be, and about one retry for every TB is normal. Every backup, check, restore and test counts, without any extra work for the drive.
+- Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and how often it had to retry. The limits come from HP's figures and from published measurements: under 1% rewritten is excellent, over 5% is more than it should be, 20% is poor, and about one retry for every TB is normal. Every backup, check, restore and test counts, without any extra work for the drive.
 - Compare all your tapes, with the best one at the top. A tape you remove from your list stays there under its serial number.
 - Rename a tape at any time, even if it isn't in the drive. OpenLTO goes by serial numbers, so your files and backups aren't affected.
 - See how a tape does over the years, and get a warning when it's doing worse than usual.

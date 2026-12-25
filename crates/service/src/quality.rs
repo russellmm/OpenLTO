@@ -39,15 +39,16 @@ fn twice(pieces: f64) -> f64 {
     pieces / PIECES
 }
 
-/// How much is written twice: HP measured 0.2% on new LTO-6 tapes, and counts on up to 1% for its speeds. An LTO-6 tape has 5% to
-/// spare for it, and with more it holds less than it should. The 15% are OpenLTO's: a post in HP's forum calls 10% unusual, and 20% a
-/// reason to send a tape back. `moved` is how many bytes were written and read.
+/// How much is written twice: under 1% is very good, up to 5% normal, up to 10% less normal, up to 20% a reason to think about
+/// cleaning, and more is a reason to worry. That's what HP's tape support said in their forum in January 2006, about LTO-2 and
+/// LTO-3. HP measured 0.2% on new LTO-6 tapes, which have 5% to spare for it: with more, they hold less than they should.
+/// `moved` is how many bytes were written and read.
 pub fn grade(t: &Tested, moved: u64) -> Grade {
     let Some(share) = t.rewrites.map(twice) else { return Grade::Unknown };
     let by_writing = match share {
         s if s < 0.01 => Grade::Excellent,
         s if s < 0.05 => Grade::Good,
-        s if s < 0.15 => Grade::Fair,
+        s if s < 0.20 => Grade::Fair,
         _ => Grade::Poor,
     };
     let some = |n: Option<u64>| n.is_some_and(|n| n > 0);
@@ -121,6 +122,7 @@ mod tests {
         for (pieces, expected) in [(0.003, Grade::Excellent), (4.5, Grade::Good), (26.0, Grade::Fair), (141.0, Grade::Poor)] {
             assert_eq!(grade(&t(Some(pieces))), expected, "{pieces}");
         }
+        assert_eq!([0.009, 0.049, 0.199, 0.2].map(|s| grade(&t(Some(s * PIECES)))), [Grade::Excellent, Grade::Good, Grade::Fair, Grade::Poor]);
         assert_eq!(grade(&t(None)), Grade::Unknown);
         assert_eq!(grade(&Tested { read_again: Some(1), ..t(Some(0.0)) }), Grade::Fair);
         assert_eq!(grade(&Tested { failed_reads: Some(1), ..t(Some(0.0)) }), Grade::Good);
