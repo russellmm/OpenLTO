@@ -60,13 +60,13 @@ fn lines(r: &Report, speed: Option<f64>, card: Option<i32>) -> Vec<Line> {
         None => add("plain", "Cleaning", "The drive didn't report whether it needs cleaning.".into()),
     }
     match r.temperature {
-        Some(t) if t >= 55 => add("warn", "Temperature", format!("{t} °C. That's too warm. Make sure air can get to the drive.")),
-        Some(t) => add("good", "Temperature", format!("{t} °C.")),
-        None => add("plain", "Temperature", "Not reported by the drive.".into()),
+        Some(t) if t >= 55 => add("warn", "Drive temperature", format!("{t} °C. That's too warm. Make sure air can get to the drive.")),
+        Some(t) => add("good", "Drive temperature", format!("{t} °C.")),
+        None => add("plain", "Drive temperature", "Not reported by the drive.".into()),
     }
     if let Some(t) = card {
         let hot = t >= 90;
-        add(if hot { "warn" } else { "good" }, "SAS card", format!("{t} °C.{}", if hot { " That's very warm. Point a fan at it." } else { "" }));
+        add(if hot { "warn" } else { "good" }, "SAS card temperature", format!("{t} °C.{}", if hot { " That's very warm. Point a fan at it." } else { "" }));
     }
     if let (Some(w), Some(n)) = (r.hard_write_errors, r.hard_read_errors) {
         let times = |n: u64, what: &str| format!("{n} failed {what}{}", if n == 1 { "" } else { "s" });
@@ -130,10 +130,10 @@ mod tests {
         let level = |r: &Report, speed, card, what: &str| lines(r, speed, card).into_iter().find(|l| l.what == what).map(|l| l.level);
         let r = status(&mut Drive::new(Lent(&mut v))).unwrap();
         assert!(lines(&r, Some(400e6), Some(55)).iter().all(|l| matches!(l.level, "good" | "plain")), "{:?}", lines(&r, Some(400e6), Some(55)));
-        assert_eq!((level(&r, Some(60e6), None, "Connection"), level(&r, None, None, "Connection"), level(&r, None, Some(95), "SAS card")), (Some("warn"), Some("plain"), Some("warn")));
+        assert_eq!((level(&r, Some(60e6), None, "Connection"), level(&r, None, None, "Connection"), level(&r, None, Some(95), "SAS card temperature")), (Some("warn"), Some("plain"), Some("warn")));
         v.temperature = 58;
         v.alerts = 1 << (64 - 20);
         let r = status(&mut Drive::new(Lent(&mut v))).unwrap();
-        assert_eq!((level(&r, None, None, "Temperature"), level(&r, None, None, "Warning"), level(&r, None, None, "Cleaning")), (Some("warn"), Some("bad"), Some("bad")));
+        assert_eq!((level(&r, None, None, "Drive temperature"), level(&r, None, None, "Warning"), level(&r, None, None, "Cleaning")), (Some("warn"), Some("bad"), Some("bad")));
     }
 }
