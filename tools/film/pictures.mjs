@@ -1,5 +1,6 @@
 import { open, sleep } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = 'F:/Claude/OpenLTO/docs/pictures';
+// node pictures.mjs online: choosing folders, and models from a pretend Hugging Face. Nothing is written.
 // node pictures.mjs after drive health: only these. node pictures.mjs during: only the backup.
 const only = process.argv.slice(3), stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
 // Moves everything in a copy of the made-up data to a few minutes ago, so that the pictures say "Today" on any day.
@@ -36,4 +37,16 @@ async function during() {
   for (let i = 0; i < 200; i++) { const s = await p.js(`return data.job?.step === 'writing' ? data.job.done.bytes / data.job.all.bytes : 0`); if (s > .42) break; await sleep(300); }
   await p.shot(out + '/backing-up.png'); console.log('backing-up'); await p.close();
 }
-await Promise.all(process.argv[2] === 'after' ? [after()] : process.argv[2] === 'during' ? [during()] : [after(), during()]); process.exit(0);
+async function online() {
+  const { pretendHub } = await import('file:///F:/Claude/OpenLTO/tools/pretend-hub.mjs'), hub = await pretendHub();
+  copy(r + '/A-shown2', `${r}/pic-${stamp}-o`); lately(`${r}/pic-${stamp}-o`);
+  const p = await open({ data: `${r}/pic-${stamp}-o`, tape: r + '/tape1', dsf: 1.5, port: 8798, hub: hub.site });
+  await sleep(2500);
+  await p.js(`CLICKS.new(); await pause(500); opened.add('M:\\\\'); await open('M:\\\\'); await pause(300); pick('M:\\\\Photos', true); pick('M:\\\\Videos', true); plan.name = 'Photos and videos'; draw(); await pause(3000)`);
+  await p.shot(out + '/choose.png'); console.log('choose');
+  await p.js(`CLICKS.new(); await pause(500); CLICKS.webnew(); web.text = 'nova'; await webLook('nova'); await pause(400)`);
+  await p.shot(out + '/internet-find.png'); console.log('internet-find');
+  await p.js(`await webLook('https://huggingface.co/demo-lab/Nova-12B'); WEB_CLICKS.webadd(); for (let i = 0; i < 50 && !(sum && !counting); i++) await pause(100); pick('https://huggingface.co/demo-lab/Nova-12B/original', false); await pause(2500); document.activeElement?.blur(); draw(); await pause(300)`);
+  await p.shot(out + '/internet.png'); console.log('internet'); await p.close(); hub.close();
+}
+await Promise.all(process.argv[2] === 'online' ? [online()] : process.argv[2] === 'after' ? [after()] : process.argv[2] === 'during' ? [during()] : [after(), during()]); process.exit(0);

@@ -42,7 +42,7 @@
 | Stop at any point and keep what's finished | Done | |
 | After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
 | Network folders | Partly | As drives that the system has connected, not by address with a password |
-| Files from the internet, straight to the tape: models and datasets on Hugging Face, and links to single files | Done | Since 1.1.0. Downloaded into memory and compared with their checksums there. Tried with practice tapes, and with the real Hugging Face up to choosing files. Not tried with a real tape |
+| Files from the internet, straight to the tape: models and datasets on Hugging Face, and links to single files | Done | Since 1.1.0. Downloaded into memory and compared with their checksums there. A real tape: one model of 272 MB from Hugging Face, restored, and every file's checksum compared with Hugging Face's (2026-12-25). Not tried with files larger than the memory on a real tape |
 | Folders on other websites, and links that need a password | Not yet | |
 | Split a file that's larger than a tape | Not yet | |
 | Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept. Links that another program put on a tape are restored on Linux, if they stay in the folder you restore to |
@@ -127,6 +127,8 @@ Tests with a real drive and real tapes:
 - [x] Copy a real tape to another one, and restore from the copy (2026-12-24).
 - [x] Continue a backup on a second real tape, restore it from both, and restore a folder from the first one alone (2026-12-24). The first tape only seemed full: `PRETEND_FULL_AFTER` in `crates/service/examples/window-server.rs`.
 - [x] A backup of 11.5 GB with 1.0.8, verified, and 5 GB of it restored and compared (2026-12-24).
+- [x] A model straight from Hugging Face to a real tape, restored and compared (2026-12-25).
+- [ ] A model that's larger than the memory for downloads, or takes hours to download, on a real tape.
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
@@ -169,6 +171,8 @@ These are requirements, each with its own automatic test.
 ```
  Window (Tauri) ─── what it can ask for (crates/service) ─── backups and restores (crates/engine)
                                                                       │
+                                          websites (crates/web) ──────┤
+                                                                      │
  Command line ────────────────────────────────────────────── LTFS (crates/ltfs) ─── drive (crates/drive) ─── SCSI (crates/scsi)
 ```
 
@@ -179,6 +183,7 @@ These are requirements, each with its own automatic test.
 | Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
+| Downloads | `ureq` with `rustls`, over eight connections into memory. The backups only know "a file from somewhere" | Nothing is ever saved on a disk, and other kinds of websites can be added |
 | Virtual tape | A file that behaves like the drive, including its errors | Most of the program is built and tested without wearing out tapes |
 
 ### What a tape looks like

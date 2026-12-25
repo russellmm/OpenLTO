@@ -9,7 +9,7 @@ export async function pretendHub({ speed = 0, shard = 3e6 } = {}) {
   const shards = (n, size) => Array.from({ length: n }, (_, i) => [`model-${String(i + 1).padStart(5, '0')}-of-${String(n).padStart(5, '0')}.safetensors`, size]);
   const small = { 'demo-lab/Nova-27B': [['README.md', 6200], ['config.json', 1400], ['tokenizer.json', 70000], ...shards(6, shard), ['original/consolidated.pth', shard * 2]], 'datasets/demo-lab/questions': [['data/train.parquet', 400000], ['README.md', 900]] };
   // These are only there to be looked at.
-  const large = { 'demo-lab/Nova-400B': shards(80, 4.98e9), 'demo-lab/Nova-27B-GGUF': [['Nova-27B-Q4_K_M.gguf', 16.5e9], ['Nova-27B-Q8_0.gguf', 28.6e9]] };
+  const large = { 'demo-lab/Nova-12B': [['README.md', 6200], ['config.json', 1400], ['tokenizer.json', 11.4e6], ...shards(5, 4.93e9), ['original/consolidated.pth', 24.6e9], ['original/params.json', 220]], 'demo-lab/Nova-400B': shards(80, 4.98e9), 'demo-lab/Nova-27B-GGUF': [['Nova-27B-Q4_K_M.gguf', 16.5e9], ['Nova-27B-Q8_0.gguf', 28.6e9]] };
   const kept = new Map();
   const file = (repo, path, size) => { const k = `${repo}/${path}`; if (!kept.has(k)) kept.set(k, bytes(k, size)); return kept.get(k); };
   const listed = repo => small[repo]?.map(([path, size]) => { const b = file(repo, path, size); return { type: 'file', path, size, ...size > 1e5 ? { oid: '0'.repeat(40), lfs: { oid: sha('sha256', b), size, pointerSize: 134 } } : { oid: sha('sha1', Buffer.concat([Buffer.from(`blob ${size}\0`), b])) } }; })

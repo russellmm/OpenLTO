@@ -31,12 +31,27 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 - See at a glance which backups need attention, and when the next one runs.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
 - Lightroom's previews and edits each count as one file type, so you can leave out the previews and keep the edits.
-- Back up straight from the internet, such as models and datasets from Hugging Face, or any file you have a link to. OpenLTO downloads into memory, compares each file with its checksum there, and writes it to the tape. Nothing is saved on your disks.
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.
 
 ![Your saved backups, ready to run again](docs/pictures/saved.png)
 
 ![A backup in progress](docs/pictures/backing-up.png)
+
+### Back up straight from the internet
+
+![A model from Hugging Face, among the folders of a backup](docs/pictures/internet.png)
+
+AI models are large, rarely change, and can disappear from the internet. OpenLTO writes them to tape without ever saving them on your disks.
+
+- Add models and datasets from [Hugging Face](https://huggingface.co): search by name or paste a link. They show up among your folders, and you can uncheck the files you don't need.
+- Add any other file you have a link to, such as a disc image.
+- Files are downloaded into memory and compared with their checksums there. Only then do they go to the tape. Hugging Face has a checksum for every file. For other links, paste one in if the website lists it.
+- The tape doesn't have to wait for a slow connection: OpenLTO fills up memory first, and then writes at full speed. You choose how much memory it may use.
+- If the connection breaks, the download picks up where it stopped.
+- Run the backup again, and only new and changed files are downloaded.
+- For models that need permission, enter your Hugging Face token in Settings. It's only sent to Hugging Face.
+
+![Finding a model](docs/pictures/internet-find.png)
 
 ### Find and restore
 
@@ -134,7 +149,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 - **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
 - On Linux, OpenLTO has only been tried with practice tapes so far, not with a real drive. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
-- Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is only sent to Hugging Face, and it's kept with OpenLTO's other data. This hasn't been tried with a real tape yet.
+- Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. So far, this has been tried with one small model on a real tape, and larger downloads are still to come.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
 - Tape encryption keys are yours to keep. If you lose a key, nobody can read the tapes that use it, so OpenLTO makes you save a copy before you can use it.
 

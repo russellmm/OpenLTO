@@ -1,8 +1,8 @@
 import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process';
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', root = 'F:/Claude/OpenLTO/target/demo';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
-export async function open({ data, tape, port = 8796, w = 1280, h = 800, dsf = 2, speed = '1' }) {
-  const server = spawn('F:/Claude/OpenLTO/target/release/examples/window-server.exe', [port, data, tape], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PRETEND_SPEED: speed } });
+export async function open({ data, tape, port = 8796, w = 1280, h = 800, dsf = 2, speed = '1', hub }) {
+  const server = spawn('F:/Claude/OpenLTO/target/release/examples/window-server.exe', [port, data, tape], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PRETEND_SPEED: speed, ...hub ? { PRETEND_HUB: hub } : {} } });
   const dbg = 9400 + port % 100, profile = `${root}/edge-${port}-${Date.now()}`;
   const b = spawn(edge, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', '--force-prefers-color-scheme=dark', 'about:blank'], { stdio: 'ignore' });
   let t; for (let i = 0; i < 80 && !t; i++) { try { t = (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x => x.type === 'page'); } catch {} if (!t) await sleep(200); }
