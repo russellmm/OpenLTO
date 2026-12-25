@@ -73,7 +73,7 @@
 |---|---|---|
 | Recognizes a tape: its own, other LTFS, blank, a cleaning cartridge, a test, or unknown | Done | |
 | Erase, name, eject | Done | |
-| Rename a tape without erasing it | Done | Since 1.0.11. The chip gets the new name if the tape is in the drive, and the list of files on the tape with the next backup. Not tried with a real tape |
+| Rename a tape without erasing it | Done | Since 1.0.11. The chip gets the new name if the tape is in the drive, and the list of files on the tape with the next backup |
 | List of all tapes, with contents, free space, grade, where it's kept and notes | Done | |
 | Add a tape that OpenLTO doesn't know, from the tape alone | Done | A complete recovery on another PC hasn't been tried |
 | How each tape does over time, with warnings and reminders | Done | |
