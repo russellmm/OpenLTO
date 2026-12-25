@@ -124,7 +124,8 @@ pub fn run<T: Transport>(drive: &mut Drive<T>, serial: &str, each: Duration, say
     }
 
     say("Cable: reading the drive's memory, without the tape");
-    for size in [64 * 1024, BLOCK_SIZE, 1024 * 1024] {
+    let most = d.max_transfer().unwrap_or(usize::MAX);
+    for size in [64 * 1024, BLOCK_SIZE, 1024 * 1024].into_iter().filter(|s| *s <= most) {
         match cable(d, size, Duration::from_secs(2)) {
             Ok(mut t) => say(&format!("  {} KB at a time: {}", size / 1024, t.describe())),
             Err(Error::Check { sense, .. }) => say(&format!("  {} KB at a time: {sense}", size / 1024)),
@@ -154,7 +155,7 @@ fn cable<T: Transport>(d: &mut Drive<T>, size: usize, time: Duration) -> Result<
 }
 
 fn check<T: Transport>(d: &mut Drive<T>, stop: &dyn Fn() -> bool) -> Result<u64> {
-    let now = d.log(0x0D)?.number(0).unwrap_or(0);
+    let now = d.log(0x0D)?.degrees().unwrap_or(0);
     if now >= TOO_HOT {
         return Err(Error::Unsupported(format!("Stopped because the drive reached {now} °C")));
     }
@@ -165,7 +166,8 @@ fn check<T: Transport>(d: &mut Drive<T>, stop: &dyn Fn() -> bool) -> Result<u64>
 }
 
 fn tape<T: Transport>(w: &mut Writer<'_, T>, each: Duration, say: &mut dyn FnMut(&str), stop: &dyn Fn() -> bool) -> Result<()> {
-    for size in [BLOCK_SIZE, 1024 * 1024] {
+    let most = w.drive().max_transfer().unwrap_or(usize::MAX);
+    for size in [BLOCK_SIZE, 1024 * 1024].into_iter().filter(|s| *s <= most) {
         let one = Instant::now();
         let first = w.append_to(1)?;
         say(&format!("Tape, writing {} KB blocks from block {first}, found in {:.0} s", size / 1024, one.elapsed().as_secs_f64()));

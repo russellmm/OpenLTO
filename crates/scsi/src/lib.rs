@@ -162,6 +162,14 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
 }
 
+/// Overwrites a secret that nobody needs anymore. Plain writing could be left out by the compiler, since nobody reads it.
+pub fn wipe(bytes: &mut [u8]) {
+    for b in bytes {
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Text from a fixed-width SCSI field: padding and unprintable bytes removed.
 pub fn text(bytes: &[u8]) -> String {
     let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());

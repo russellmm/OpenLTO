@@ -24,3 +24,5 @@ const LABEL_CLICKS = {
   print: printDialog, sheet: v => { sheetKind = v; showSheet(); },
   printnow: () => { $('#print').innerHTML = piece(sheet(sheetKind)); window.print(); },
 };
+// It could be a key, and the next thing somebody prints isn't this.
+addEventListener('afterprint', () => { $('#print').innerHTML = ''; });

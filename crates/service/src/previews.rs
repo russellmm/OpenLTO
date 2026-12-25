@@ -5,7 +5,9 @@
 //! The pictures are in a database of their own. If it's lost, they're made again the same way.
 
 mod from_tape;
+pub mod maker;
 pub use from_tape::FromTape;
+use maker::{Job, Maker};
 
 use crate::catalog::Catalog;
 use crate::job::Running;
@@ -86,8 +88,14 @@ impl Previews {
                 c.execute_batch("CREATE TABLE IF NOT EXISTS pictures(key TEXT PRIMARY KEY, jpg BLOB) WITHOUT ROWID;")?;
                 Ok(c)
             };
-            *db = Some(open().or_else(|_| {
-                let _ = std::fs::remove_file(&self.path);
+            *db = Some(open().or_else(|e| {
+                // Only a damaged one is made again. Making some of them again takes reading a whole tape.
+                if !matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)) {
+                    return Err(e);
+                }
+                for end in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{end}", self.path.display()));
+                }
                 open()
             }).map_err(say)?);
         }
@@ -185,8 +193,9 @@ impl Previews {
         }
         let (me, catalog, running) = (self.clone(), catalog.clone(), running.clone());
         std::thread::spawn(move || {
-            // For Windows' own way of making them.
-            let _ready = picture::Ready::new();
+            // Whoever wants to close this waits for it, so it has to end however this does.
+            let _busy = Busy(&me.busy);
+            let mut maker = Maker::new();
             // How many of those that are kept still belong to a file on a tape.
             let mut used = 0;
             let looked = catalog.pictures(TYPES, &mut |w| {
@@ -201,7 +210,8 @@ impl Previews {
                 } else {
                     // One that's gone or changed isn't noted: its drive may only be missing right now.
                     if let Some(path) = w.there() {
-                        let jpg = picture::of(&path).and_then(|p| encode(&p));
+                        // If nobody can make any right now, that says nothing about this file.
+                        let Some(jpg) = maker.make(&Job::File(path)) else { return false };
                         if jpg.is_none() && !from_tape::sure(&openlto_engine::choose::file_type(&w.path)) {
                             return true;
                         }
@@ -215,9 +225,21 @@ impl Previews {
             if looked.is_ok() && !me.stop.load(Ordering::SeqCst) && !catalog.busy() && !running.busy() && me.count() > used {
                 let _ = me.tidy(&catalog);
             }
-            me.busy.store(false, Ordering::SeqCst);
         });
     }
+}
+
+struct Busy<'a>(&'a AtomicBool);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A damaged file can upset a decoder. Then it has no picture, and everything else goes on.
+fn carefully<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok().flatten()
 }
 
 impl Drop for Previews {
@@ -276,7 +298,7 @@ mod picture {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use windows::core::{implement, w, Error, Interface as _, Ref, GUID, Result, HRESULT, HSTRING, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, SIZE, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION, S_FALSE, S_OK};
+    use windows::Win32::Foundation::{E_FAIL, E_NOTIMPL, SIZE, STG_E_ACCESSDENIED, STG_E_INVALIDFUNCTION, STG_E_INVALIDPOINTER, S_FALSE, S_OK};
     use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP};
     use windows::Win32::System::Com::{
         CLSIDFromString, CoCreateInstance, CoInitializeEx, CoUninitialize, ISequentialStream_Impl, IStream, IStream_Impl, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, LOCKTYPE, STATFLAG, STATSTG, STGC, STGM_READ,
@@ -378,6 +400,10 @@ mod picture {
             let now = reader.GetCurrentMediaType(video)?;
             let size = now.GetUINT64(&MF_MT_FRAME_SIZE)?;
             let (w, h) = ((size >> 32) as usize, (size & 0xFFFF_FFFF) as usize);
+            // No video is this large, but a file can say anything.
+            if w > 16_384 || h > 16_384 {
+                return Err(nothing());
+            }
             let line = now.GetUINT32(&MF_MT_DEFAULT_STRIDE).map_or(w as i32 * 4, |s| s as i32);
             // Its height is a multiple of 16 inside, and what's shown may be less.
             let mut shown = MFVideoArea::default();
@@ -385,6 +411,9 @@ mod picture {
             let (sw, sh) = if part && shown.Area.cx > 0 && shown.Area.cy > 0 { (w.min(shown.Area.cx as usize), h.min(shown.Area.cy as usize)) } else { (w, h) };
             let (mut at, mut long) = (std::ptr::null_mut(), 0);
             buffer.Lock(&mut at, None, Some(&mut long))?;
+            if at.is_null() {
+                return Err(nothing());
+            }
             let data = std::slice::from_raw_parts(at, long as usize);
             let step = line.unsigned_abs() as usize;
             let made = (w > 0 && h > 0 && step >= w * 4 && data.len() >= step * h).then(|| {
@@ -416,6 +445,9 @@ mod picture {
 
     impl ISequentialStream_Impl for Held_Impl {
         fn Read(&self, to: *mut c_void, many: u32, got: *mut u32) -> HRESULT {
+            if to.is_null() {
+                return STG_E_INVALIDPOINTER;
+            }
             let at = self.at.load(Ordering::SeqCst);
             let n = self.piece.length.saturating_sub(at).min(many.into()) as usize;
             if n > 0 {
@@ -447,6 +479,9 @@ mod picture {
             Ok(())
         }
         fn Stat(&self, about: *mut STATSTG, _: &STATFLAG) -> Result<()> {
+            if about.is_null() {
+                return Err(STG_E_INVALIDPOINTER.into());
+            }
             unsafe { *about = STATSTG { r#type: STGTY_STREAM.0 as u32, cbSize: self.piece.length, grfMode: STGM_READ, ..Default::default() } };
             Ok(())
         }
@@ -592,6 +627,14 @@ mod tests {
         }
         std::fs::write(dir.join("not.jpg"), "this isn't a picture").unwrap();
         assert!(picture::of(&dir.join("not.jpg")).is_none());
+
+        // Something that isn't a database is made again, and one that can't be opened right now stays.
+        std::fs::write(dir.join("previews.db"), "this isn't a database, and it's long enough to be sure of that ".repeat(20)).unwrap();
+        assert!(Previews::new(&dir).with(|c| c.execute_batch("INSERT INTO pictures VALUES('kept', NULL);")).is_ok());
+        std::fs::rename(dir.join("previews.db"), dir.join("aside.db")).unwrap();
+        std::fs::create_dir(dir.join("previews.db")).unwrap();
+        assert!(Previews::new(&dir).with(|_| Ok(())).is_err() && dir.join("previews.db").is_dir());
+        std::fs::remove_dir(dir.join("previews.db")).unwrap();
 
         // The same version has one picture, whatever its case. Another version has its own.
         let p = Previews::new(&dir);

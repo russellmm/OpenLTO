@@ -103,7 +103,10 @@ impl<'a> Queue<'a> {
             let end = self.read_file(n);
             let mut s = self.lock();
             s.large.retain(|&l| l != n);
-            s.slots.entry(n).or_default().end = Some(end);
+            // Nobody waits for one that was given up.
+            if n >= s.current {
+                s.slots.entry(n).or_default().end = Some(end);
+            }
             s.ended += 1;
             self.news.notify_all();
         }
@@ -148,10 +151,13 @@ impl<'a> Queue<'a> {
         let modified = before.modified().map_or(item.modified, Time::from);
         self.lock().slots.entry(n).or_default().opened = Some(Opened { modified, read_only: before.permissions().readonly() });
         self.news.notify_all();
+        // One byte more than expected, so that a file of the expected size takes one read.
+        let mut much = PIECE.min((item.size as usize).saturating_add(1));
         loop {
-            // One byte more than expected, so that a file of the expected size takes one read.
-            let mut piece = Vec::with_capacity(PIECE.min(item.size as usize + 1));
+            let mut piece = Vec::with_capacity(much);
             let room = piece.capacity() as u64;
+            // It has grown, and nobody knows how far.
+            much = PIECE;
             file.by_ref().take(room).read_to_end(&mut piece)?;
             let last = (piece.len() as u64) < room;
             if !piece.is_empty() {
@@ -167,7 +173,8 @@ impl<'a> Queue<'a> {
     fn put(&self, n: usize, piece: Vec<u8>) -> io::Result<()> {
         let mut s = self.lock();
         loop {
-            if s.stopped {
+            // Somebody may have let go of this file before its end, because it can't go on the tape.
+            if s.stopped || n < s.current {
                 return Err(gone());
             }
             // The file being taken out may always go on. Otherwise files behind it could fill the memory and everybody
@@ -450,6 +457,46 @@ mod tests {
         // Somebody who wants to stop doesn't have to wait.
         let q = Queue::new(items.iter().collect(), 16 * PIECE, None);
         q.refill(0, &mut |_| false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tape doesn't take the first file, which is larger than the memory. The next ones still get their turn.
+    #[test]
+    fn a_large_file_that_nobody_wants() {
+        let dir = std::env::temp_dir().join(format!("openlto-unwanted-{}", std::process::id()));
+        let items = items(&dir, &[20 * PIECE, 3 * PIECE, 10, 20 * PIECE, 5]);
+        let q = Queue::new(items.iter().collect(), 4 * PIECE, None);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            (0..READERS).for_each(|_| drop(s.spawn(|| q.work())));
+            // If it gets stuck, the test fails instead of going on forever.
+            s.spawn(|| {
+                let begun = std::time::Instant::now();
+                while !done.load(Ordering::SeqCst) && begun.elapsed() < Duration::from_secs(20) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                q.stop();
+            });
+            for (n, item) in items.iter().enumerate() {
+                let taken = q.take(n);
+                if n % 3 != 0 {
+                    assert_eq!(taken.unwrap().1.read_to_end(&mut vec![]).unwrap() as u64, item.size);
+                }
+            }
+            assert_eq!(q.lock().bytes, 0);
+            done.store(true, Ordering::SeqCst);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_grew_from_nothing() {
+        let dir = std::env::temp_dir().join(format!("openlto-grew-{}", std::process::id()));
+        let mut items = items(&dir, &[PIECE + 5]);
+        items[0].size = 0;
+        let q = Queue::new(items.iter().collect(), 64 * PIECE, None);
+        q.work();
+        assert_eq!(q.lock().slots[&0].pieces.iter().map(Vec::len).collect::<Vec<_>>(), [1, PIECE, 4]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

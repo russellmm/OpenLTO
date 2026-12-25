@@ -631,7 +631,7 @@ impl Catalog {
             );
             Ok(found.optional()?.map(|(tape, run, at)| {
                 // What isn't in a backup is under a folder that's only on the screen.
-                let depth = if run.is_empty() { depth - 1 } else { depth };
+                let depth = if run.is_empty() { usize::saturating_sub(depth, 1) } else { depth };
                 let path: Vec<&str> = names(&run).into_iter().chain(at.split('/').take(depth)).collect();
                 json!({ "tape": tape, "path": path.join("/") })
             }))

@@ -13,15 +13,15 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windows::core::{w, Interface as _, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, Interface as _, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CoTaskMemFree, CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::{RegDeleteTreeW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_DWORD, REG_SZ};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellExecuteW, ShellLink};
+use windows::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_System, IShellLinkW, SHGetKnownFolderPath, ShellExecuteW, ShellLink, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDOK, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_OKCANCEL, MESSAGEBOX_STYLE, SW_SHOWNORMAL};
 
 type Done<T = ()> = Result<T, Box<dyn Error>>;
@@ -30,6 +30,8 @@ type Done<T = ()> = Result<T, Box<dyn Error>>;
 const TASK: &str = "OpenLTO";
 /// The one that starts it when this person signs in to Windows, if they want that.
 const AT_SIGN_IN: &str = "OpenLTO at sign-in";
+/// What still has to be cleaned up after a crash.
+const NOTES: PCWSTR = w!(r"SOFTWARE\OpenLTO");
 const LISTED: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OpenLTO");
 
 /// What to do before there's a window.
@@ -51,9 +53,11 @@ pub fn begin() -> Next {
         return finish(install(&me));
     }
     if is_administrator() {
-        // They would let any other program look into this window and use its rights.
+        // Any program can set these for the next one that starts. The first kind would let it look into this window and use
+        // its rights, and the second is for trying things out.
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().to_uppercase().starts_with("WEBVIEW2_") {
+            let upper = name.to_string_lossy().to_uppercase();
+            if upper.starts_with("WEBVIEW2_") || upper.starts_with("OPENLTO_") {
                 std::env::remove_var(name);
             }
         }
@@ -79,17 +83,24 @@ fn is_setup(me: &Path) -> bool {
     me.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"))
 }
 
-fn folder(variable: &str, usual: &str) -> PathBuf {
-    std::env::var_os(variable).map_or_else(|| usual.into(), PathBuf::from)
+/// One of Windows' own folders. From Windows itself, because any program can change the variables that others start with.
+fn folder(id: &GUID, usual: &str) -> PathBuf {
+    let ask = || unsafe {
+        let text = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        path
+    };
+    ask().map_or_else(|| usual.into(), PathBuf::from)
 }
 
 /// Where OpenLTO is installed.
 fn place() -> PathBuf {
-    folder("ProgramFiles", r"C:\Program Files").join(r"OpenLTO\OpenLTO.exe")
+    folder(&FOLDERID_ProgramFiles, r"C:\Program Files").join(r"OpenLTO\OpenLTO.exe")
 }
 
 fn shortcut() -> PathBuf {
-    folder("ProgramData", r"C:\ProgramData").join(r"Microsoft\Windows\Start Menu\Programs\OpenLTO.lnk")
+    folder(&FOLDERID_ProgramData, r"C:\ProgramData").join(r"Microsoft\Windows\Start Menu\Programs\OpenLTO.lnk")
 }
 
 fn say(text: &str, style: MESSAGEBOX_STYLE) -> bool {
@@ -105,7 +116,7 @@ fn raise(me: &Path, arg: &str) -> bool {
 /// The Task Scheduler's own command, without its black window.
 fn schtasks(args: &[&OsStr]) -> Done<bool> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let program = folder("SystemRoot", r"C:\Windows").join(r"System32\schtasks.exe");
+    let program = folder(&FOLDERID_System, r"C:\Windows\System32").join("schtasks.exe");
     Ok(Command::new(program).args(args).creation_flags(CREATE_NO_WINDOW).output()?.status.success())
 }
 
@@ -113,6 +124,7 @@ fn start_entry() -> bool {
     schtasks(&["/run".as_ref(), "/tn".as_ref(), TASK.as_ref()]).unwrap_or(false)
 }
 
+/// `file` is where it's written for a moment. Whoever could change it there would decide what runs with administrator rights.
 fn make_entry(name: &str, xml: &str, file: &Path) -> Done {
     // The Task Scheduler wants UTF-16.
     let bytes: Vec<u8> = [0xFEFF].into_iter().chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
@@ -180,7 +192,7 @@ pub fn at_sign_in(on: bool) -> Result<(), String> {
             return Ok(());
         }
         let (user, program) = (account()?, place());
-        make_entry(AT_SIGN_IN, &sign_in_entry(&user, &program), &std::env::temp_dir().join(format!("openlto-sign-in-{}.xml", std::process::id())))
+        make_entry(AT_SIGN_IN, &sign_in_entry(&user, &program), &program.with_file_name("sign-in.xml"))
     };
     if on && std::env::current_exe().ok() != Some(place()) {
         return Err("Only the installed OpenLTO can start with Windows. Run its setup first.".into());
@@ -262,15 +274,21 @@ fn uninstall(me: &Path) -> Done {
     let _ = schtasks(&["/delete".as_ref(), "/f".as_ref(), "/tn".as_ref(), AT_SIGN_IN.as_ref()]);
     let _ = std::fs::remove_file(shortcut());
     let _ = unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, LISTED) };
-    // A running program can't be deleted, but it can be moved. Windows deletes it at the next restart.
+    let _ = unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, NOTES) };
+    let Some(home) = program.parent() else { return Err("There's no place for it.".into()) };
+    // A running program can't be deleted, but it can get another name. Windows deletes it at the next restart, with all rights
+    // there are. So it stays in this folder: in one that any program can change, something else could take its place.
+    let mut later = vec![];
     if std::fs::remove_file(&program).is_err() && program.exists() {
-        let aside = std::env::temp_dir().join(format!("OpenLTO-removed-{}.exe", std::process::id()));
-        let left = if std::fs::rename(&program, &aside).is_ok() { aside } else { program.clone() };
-        let _ = unsafe { MoveFileExW(&HSTRING::from(left.as_path()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
+        let aside = home.join(format!("OpenLTO-removed-{}.exe", std::process::id()));
+        later.push(if std::fs::rename(&program, &aside).is_ok() { aside } else { program.clone() });
     }
-    if let Some(home) = program.parent() {
-        // Only if nothing else is in it.
-        let _ = std::fs::remove_dir(home);
+    // Only if nothing else is in it, now or after the restart.
+    if std::fs::remove_dir(home).is_err() && !later.is_empty() {
+        later.push(home.into());
+    }
+    for at in later {
+        let _ = unsafe { MoveFileExW(&HSTRING::from(at.as_path()), None, MOVEFILE_DELAY_UNTIL_REBOOT) };
     }
     say("OpenLTO is removed.", MB_OK | MB_ICONINFORMATION);
     Ok(())
@@ -288,6 +306,14 @@ mod tests {
     }
 
     #[test]
+    fn windows_knows_its_folders() {
+        // Whatever the variables say.
+        assert!(place().ends_with(r"OpenLTO\OpenLTO.exe") && place().parent().unwrap().parent().unwrap().is_dir(), "{}", place().display());
+        assert!(shortcut().parent().unwrap().is_dir(), "{}", shortcut().display());
+        assert!(folder(&FOLDERID_System, "").join("schtasks.exe").is_file());
+    }
+
+    #[test]
     fn a_shortcut_can_be_made() {
         let at = std::env::temp_dir().join(format!("openlto-{}.lnk", std::process::id()));
         make_shortcut(&at, &std::env::current_exe().unwrap()).unwrap();
@@ -301,7 +327,7 @@ mod tests {
     #[ignore]
     fn windows_accepts_the_entry() {
         let name = format!("OpenLTO test {}", std::process::id());
-        let xml = entry(&account().unwrap(), &folder("SystemRoot", r"C:\Windows").join(r"System32\where.exe"), "LeastPrivilege");
+        let xml = entry(&account().unwrap(), &folder(&FOLDERID_System, r"C:\Windows\System32").join("where.exe"), "LeastPrivilege");
         make_entry(&name, &xml, &std::env::temp_dir().join("openlto-entry.xml")).unwrap();
         let ran = schtasks(&["/run".as_ref(), "/tn".as_ref(), name.as_ref()]).unwrap();
         let gone = schtasks(&["/delete".as_ref(), "/f".as_ref(), "/tn".as_ref(), name.as_ref()]).unwrap();

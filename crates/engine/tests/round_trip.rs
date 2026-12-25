@@ -228,6 +228,12 @@ fn damage_on_the_tape_is_found_and_named() {
     assert_eq!((r.files.files, r.problems.len()), (2, 1));
     let names: Vec<_> = tree(&b.dir.join("out/in")).into_keys().collect();
     assert_eq!(names, ["a.bin", "b (damaged).bin", "c.bin"]);
+    // Something else may have that name, and it stays, even if other files are to be replaced.
+    fs::write(b.dir.join("out/in/b (damaged).bin"), "somebody's").unwrap();
+    b.restore(&[&path_of(&o, &b.dir)], Destination::Folder(b.dir.join("out")), Existing::Overwrite);
+    let names: Vec<_> = tree(&b.dir.join("out/in")).into_keys().collect();
+    assert_eq!(names, ["a.bin", "b (damaged) (2).bin", "b (damaged).bin", "c.bin"]);
+    assert_eq!(fs::read(b.dir.join("out/in/b (damaged).bin")).unwrap(), b"somebody's");
 }
 
 #[test]
@@ -403,6 +409,57 @@ fn a_full_tape_ends_the_backup_and_not_the_tape() {
 }
 
 #[test]
+fn a_file_and_a_folder_with_the_same_name() {
+    let mut b = Bench::big("file-folder");
+    // é as one character, and as an e with an accent. To a tape that's the same.
+    b.write("Caf\u{e9}", b"a file");
+    b.write("Cafe\u{301}/in/x.txt", b"in the folder");
+    b.write("Cafe\u{301}/y.txt", b"in the folder, too");
+    let o = b.backup(&Job::default(), &mut Nobody).unwrap();
+    assert_eq!((o.end, o.stored.files), (End::Complete, 3), "{:?}", o.problems);
+    b.restore(&[&path_of(&o, &b.dir)], Destination::Folder(b.dir.join("out")), Existing::Skip);
+    let mut all: Vec<Vec<u8>> = tree(&b.dir.join("out/in")).into_values().flatten().map(|f| f.0).collect();
+    all.sort();
+    assert_eq!(all, [b"a file".to_vec(), b"in the folder".to_vec(), b"in the folder, too".to_vec()]);
+}
+
+/// Two restores into the same folder: first a link that leads out of it, and then a folder with the link's name.
+#[cfg(unix)]
+#[test]
+fn a_link_is_no_way_out() {
+    let mut b = Bench::big("link");
+    let elsewhere = b.dir.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    b.write("one/keep.txt", b"keep");
+    b.write("two/x/evil.txt", b"evil");
+    let o = b.backup(&Job::default(), &mut Nobody).unwrap();
+    let (mut v, top) = (o.volume.clone(), path_of(&o, &b.dir));
+    let mut d = &mut v.index.root;
+    for p in top.split('/').chain(["one"]) {
+        d = match d.entries.get_mut(p) {
+            Some(Entry::Dir(n)) => n,
+            _ => panic!("{p}"),
+        };
+    }
+    for (name, target) in [("x", elsewhere.display().to_string()), ("fine", "keep.txt".into())] {
+        let mut link = openlto_ltfs::File::default();
+        link.link = Some(target);
+        d.entries.insert(name.into(), Entry::File(link));
+    }
+    let out = b.dir.join("out");
+    let mut said = vec![];
+    for pick in ["one/x", "one/fine", "two/x"] {
+        let mut f = openlto_engine::Fetch::new(&Destination::Folder(out.clone()));
+        f.add(&[&v.index], &v.index.uuid, &format!("{top}/{pick}").split('/').collect::<Vec<_>>()).unwrap();
+        said.extend(f.from(&mut b.drive, &v, Existing::Skip, &mut Nobody).unwrap().problems);
+    }
+    assert!(said.len() == 1 && said[0].what.contains("It's a link to"), "{said:?}");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    assert_eq!(fs::read(out.join("x/evil.txt")).unwrap(), b"evil");
+    assert_eq!(fs::read_link(out.join("fine")).unwrap(), Path::new("keep.txt"));
+}
+
+#[test]
 fn two_ways_to_write_the_same_name_are_two_files() {
     let mut b = Bench::big("names");
     b.write("Cafe\u{301}.txt", b"decomposed");
@@ -427,4 +484,32 @@ fn a_file_in_use_is_named_and_the_rest_goes_on() {
     let o = b.backup(&Job::default(), &mut Nobody).unwrap();
     assert_eq!((o.stored.files, o.problems.len()), (2, 1));
     assert_eq!((o.problems[0].path.as_path(), o.problems[0].what.as_str()), (busy.as_path(), "Another program is using it"));
+}
+
+/// LTFS has no place for a file this deep. It's larger than the memory for reading ahead, and the rest still gets there.
+#[test]
+fn a_large_file_too_deep_for_a_tape() {
+    let mut b = Bench::big("deep");
+    b.write(&format!("{}large.bin", "d/".repeat(130)), &noise(1, 12_000_000));
+    b.write("z.bin", &noise(2, 5_000_000));
+    let o = b.backup(&Job { buffer: 4 << 20, ..Job::default() }, &mut Nobody).unwrap();
+    assert_eq!((o.end, o.stored.files), (End::Complete, 1), "{:?}", o.problems);
+    assert!(o.problems.iter().any(|p| p.path.ends_with("large.bin") && p.what.contains("128 deep")), "{:?}", o.problems);
+}
+
+/// The tape ends 1.2 MB after the drive's warning, so the last files don't fit after all. They aren't listed, and a backup
+/// that would have been complete says that the tape is full.
+#[test]
+fn files_that_did_not_fit_are_not_listed() {
+    let mut b = Bench::new("short", 1_060_000_000);
+    for i in 0..12 {
+        b.write(&format!("{i:02}.bin"), &noise(i, 5_000_000));
+    }
+    let o = b.backup(&Job::default(), &mut Nobody).unwrap();
+    assert_eq!(o.end, End::TapeFull);
+    let c = o.checked.unwrap();
+    assert_eq!((c.good, c.bad.len(), c.unknown.files), (o.stored, 0, 0));
+    assert!(o.stored.files >= 9 && o.volume.state == State::Clean, "{:?}", o.stored);
+    let Some(Entry::Dir(run)) = o.volume.index.find(&o.folder.iter().map(String::as_str).collect::<Vec<_>>()) else { panic!() };
+    assert_eq!(run.xattrs.iter().find(|x| x.key == RESULT).unwrap().value, b"tape full");
 }

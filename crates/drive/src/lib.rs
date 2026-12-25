@@ -152,8 +152,9 @@ impl<T: Transport> Drive<T> {
     /// Tape generations the drive supports, or only the loaded tape's.
     pub fn densities(&mut self, loaded_tape: bool) -> Result<Vec<Density>> {
         let b = self.ask_for(&[REPORT_DENSITY_SUPPORT, loaded_tape as u8, 0, 0, 0, 0, 0, 0x04, 0, 0], 1024)?;
-        // Each entry is 52 bytes.
-        Ok(b.get(4..).unwrap_or(&[]).as_chunks::<52>().0.iter().map(|d| Density {
+        // It says how long the list is, without these two bytes. Each entry is 52 bytes.
+        let end = b.first_chunk::<2>().map_or(0, |n| 2 + u16::from_be_bytes(*n) as usize).min(b.len());
+        Ok(b.get(4..end).unwrap_or(&[]).as_chunks::<52>().0.iter().map(|d| Density {
             code: d[0],
             name: text(&d[32..52]),
             writable: d[2] & 0x80 != 0,

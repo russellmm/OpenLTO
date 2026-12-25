@@ -4,6 +4,7 @@
 //! is. Its number is written down in the meantime, so that one that's left after a crash or a power cut is removed later.
 
 use crate::lock;
+use crate::notes::Notes;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -21,12 +22,12 @@ pub struct Snapshots {
     /// By volume. A drive that can't be done isn't tried again for every file.
     made: Mutex<HashMap<PathBuf, Result<Made, String>>>,
     /// Where the numbers are written down.
-    list: PathBuf,
+    list: Notes,
 }
 
 impl Snapshots {
     pub fn new(folder: &Path) -> Snapshots {
-        Snapshots { made: Mutex::default(), list: folder.join("snapshots.txt") }
+        Snapshots { made: Mutex::default(), list: Notes::new(folder, "snapshots") }
     }
 
     /// How many there are right now.
@@ -64,19 +65,22 @@ impl Drop for Snapshots {
 }
 
 /// Changes the list of snapshots that OpenLTO still has to remove.
-fn note(list: &Path, change: impl FnOnce(&mut Vec<String>)) {
-    let mut ids: Vec<String> = std::fs::read_to_string(list).unwrap_or_default().lines().map(String::from).collect();
+fn note(list: &Notes, change: impl FnOnce(&mut Vec<String>)) {
+    let mut ids = list.read();
     change(&mut ids);
-    let _ = if ids.is_empty() { std::fs::remove_file(list) } else { std::fs::write(list, ids.join("\n")) };
+    list.write(&ids);
 }
 
 /// Removes what a crash left behind. Only the ones OpenLTO made: others, such as Windows' restore points, aren't its business.
 pub fn clean_up(folder: &Path) {
-    let list = folder.join("snapshots.txt");
-    let Ok(text) = std::fs::read_to_string(&list) else { return };
-    for id in text.lines().filter(|l| !l.is_empty()) {
-        if system::remove(id).is_ok() {
-            note(&list, |ids| ids.retain(|i| i != id));
+    let list = Notes::new(folder, "snapshots");
+    // Any program could have put a restore point in this one, for OpenLTO to delete.
+    if let Some(old) = list.file() {
+        let _ = std::fs::remove_file(old);
+    }
+    for id in list.read() {
+        if system::remove(&id).is_ok() {
+            note(&list, |ids| ids.retain(|i| *i != id));
         }
     }
 }
@@ -238,13 +242,15 @@ mod tests {
 
     #[test]
     fn numbers_are_written_down_until_they_are_gone() {
-        let list = std::env::temp_dir().join(format!("openlto-snapshots-{}.txt", std::process::id()));
+        let at = std::env::temp_dir().join(format!("openlto-snapshots-{}.txt", std::process::id()));
+        let list = Notes::new(&std::env::temp_dir(), &format!("openlto-snapshots-{}", std::process::id()));
         note(&list, |ids| ids.push("{A}".into()));
         note(&list, |ids| ids.push("{B}".into()));
         note(&list, |ids| ids.retain(|i| i != "{A}"));
-        assert_eq!(std::fs::read_to_string(&list).unwrap(), "{B}");
+        assert_eq!(list.read(), ["{B}"]);
+        assert_eq!(at.exists(), list.file().is_none(), "an administrator's are somewhere else");
         note(&list, |ids| ids.clear());
-        assert!(!list.exists());
+        assert!(!at.exists() && list.read().is_empty());
     }
 
     #[cfg(windows)]

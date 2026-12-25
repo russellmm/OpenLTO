@@ -174,9 +174,17 @@ fn one<S: Read + Write, D: Drives, A>(
             match opened {
                 Ok(d) => {
                     out.extend((d.max_transfer().unwrap_or(0).min(u32::MAX as usize) as u32).to_be_bytes());
-                    *drive = Some(Guard::new(d, allowed.to_vec()));
+                    if let Some(mut before) = drive.replace(Guard::new(d, allowed.to_vec())) {
+                        before.leave();
+                    }
                 }
-                Err(e) => out = failure(&e),
+                Err(e) => {
+                    out = failure(&e);
+                    // Somebody without a drive doesn't keep the others from it.
+                    if drive.is_none() {
+                        *held = None;
+                    }
+                }
             }
         }
         b'X' => {
@@ -189,7 +197,8 @@ fn one<S: Read + Write, D: Drives, A>(
             let data = match way {
                 0 => Data::None,
                 1 => Data::In(&mut b),
-                _ => Data::Out(&b),
+                2 => Data::Out(&b),
+                _ => return Err(io::Error::other("it sent something in a way that doesn't exist")),
             };
             let winds = matches!(cdb[0], opcode::REWIND | opcode::SPACE_6 | opcode::SPACE_16 | opcode::LOCATE_10 | opcode::LOCATE_16 | opcode::LOAD_UNLOAD);
             // Only whoever has the drive gets here with one, so nobody else's wind is forgotten.

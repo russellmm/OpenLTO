@@ -114,6 +114,8 @@ impl Drop for Between {
 impl Drop for Alone {
     fn drop(&mut self) {
         *lock(&self.0.now) = None;
+        // It doesn't wait for a tape anymore, whichever way it ended.
+        self.0.waiting.store(false, Ordering::SeqCst);
         self.0.taken.store(false, Ordering::SeqCst);
     }
 }
@@ -238,6 +240,7 @@ impl Reporter {
 
     /// Begins with the second copy of a backup. It has a record of its own.
     fn second_copy(&mut self, tape: &KnownTape) {
+        self.running.hottest.store(0, Ordering::SeqCst);
         let first = &self.record;
         let mut record = Record { kind: first.kind.clone(), name: first.name.clone(), pass: first.pass, tape: tape.serial.clone(), tape_name: tape.name.clone(), started: now(), result: "run".into(), text: "Running".into(), ..Record::default() };
         record.id = self.library.record(record.clone());
@@ -411,9 +414,9 @@ impl Ending {
     }
 }
 
-/// Does the work on a thread of its own and writes down how it went.
-fn begin(running: &Arc<Running>, library: &Arc<Library>, first: Now, tape: String, work: impl FnOnce(&Arc<Library>, &mut Reporter) -> Answer<Ending> + Send + 'static) -> Answer<()> {
-    let alone = running.alone()?;
+/// Does the work on a thread of its own and writes down how it went. `alone` is from before the first question to the drive, so
+/// that nothing else can start meanwhile.
+fn begin(alone: Alone, running: &Arc<Running>, library: &Arc<Library>, first: Now, tape: String, work: impl FnOnce(&Arc<Library>, &mut Reporter) -> Answer<Ending> + Send + 'static) -> Answer<()> {
     let mut record = Record {
         kind: first.kind.clone(),
         name: first.name.clone(),
@@ -592,6 +595,7 @@ impl Backup {
 /// Writes a backup to its tape, and to a second one if it's kept twice: one after the other, and first the one that's there.
 /// `fresh` writes everything this time, whatever the job says, and `only` leaves out all tapes but that one.
 pub fn backup(running: &Arc<Running>, library: &Arc<Library>, saved: KnownJob, choice: Choice, fresh: bool, only: Option<&str>) -> Answer<()> {
+    let alone = running.alone()?;
     let KnownJob { name, tape, second, check, everything, .. } = saved.clone();
     if name.is_empty() || name.chars().count() > 80 {
         return Err("Give the backup a name of up to 80 characters.".into());
@@ -629,7 +633,7 @@ pub fn backup(running: &Arc<Running>, library: &Arc<Library>, saved: KnownJob, c
     }
     let first = Now { kind: "backup".into(), name: name.clone(), tape_name: copies[0].name.clone(), step: "looking".into(), check, copy: twice.into(), ..Now::default() };
     let work = Backup { choice, job: Job { name, check, ..Job::default() }, all_of_it: everything || fresh, twice };
-    begin(running, library, first, copies[0].serial.clone(), move |library, watch| {
+    begin(alone, running, library, first, copies[0].serial.clone(), move |library, watch| {
         library.remember_job(saved)?;
         // The tapes of the other copy. The two never share one.
         let mut others: Vec<String> = copies.iter().skip(1).map(|t| t.serial.clone()).chain(spared).collect();
@@ -732,9 +736,16 @@ impl Backup {
             }
             watch.turn_to(&at);
         };
-        // The next backup goes where this one ended.
-        if used.last().is_some_and(|t| *t != began) {
-            library.move_job(&work.job.name, &began, &at.serial)?;
+        // The next backup goes where this one ended. That's the last tape with something on it, even if there's another one in
+        // the drive by now.
+        if let Some(last) = used.last().filter(|t| **t != began) {
+            library.move_job(&work.job.name, &began, last)?;
+        }
+        if let Some(last) = used.last().filter(|t| **t != at.serial) {
+            let known = library.tape(last)?;
+            let r = &mut watch.record;
+            r.tapes.retain(|n| *n != at.name);
+            (r.tape, r.tape_name) = (known.serial, known.name);
         }
         if watch.record.tapes.len() < 2 {
             watch.record.tapes.clear();
@@ -807,10 +818,11 @@ fn on_tape(bad: &[Problem]) -> Vec<String> {
 
 /// `sights` is for making previews of the photos and videos that don't have one yet, on the way.
 pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, sights: Option<(Arc<Catalog>, Arc<Previews>)>) -> Answer<()> {
+    let alone = running.alone()?;
     let known = library.at_hand(tape)?;
     let first = Now { kind: "check".into(), name: known.name.clone(), tape_name: known.name.clone(), step: "getting-ready".into(), ..Now::default() };
     let serial = tape.to_string();
-    begin(running, library, first, tape.into(), move |library, watch| {
+    begin(alone, running, library, first, tape.into(), move |library, watch| {
         let mut drive = library.insert_for_job(&serial, watch.thermometer())?;
         let volume = open_any(&mut drive).map_err(say)?;
         watch.wind(0.0, library.fill(&serial), crate::library::size_of(&volume.index.root).bytes);
@@ -843,6 +855,7 @@ pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, sights:
 
 /// Restores what was picked, by tape and path, and single copies of files by volume and path. Each tape goes in once.
 pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(String, String)>, singles: &[(String, String)], to: Option<PathBuf>, existing: Existing) -> Answer<()> {
+    let alone = running.alone()?;
     let to = match to {
         Some(f) if !f.is_absolute() => return Err("Choose the folder to restore to, with its full path.".into()),
         Some(f) => Destination::Folder(f),
@@ -891,7 +904,7 @@ pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(Strin
     // Only folders were picked, if there are no files.
     let Some(first_tape) = tapes.first().map(|t| &t.0).or(picks.first().map(|p| &p.0)).cloned() else { return Err("These files aren't on your tapes anymore.".into()) };
     let first = Now { kind: "restore".into(), name, tape_name: library.tape(&first_tape)?.name, step: "getting-ready".into(), all: all.into(), ..Now::default() };
-    begin(running, library, first, first_tape, move |library, watch| {
+    begin(alone, running, library, first, first_tape, move |library, watch| {
         let mut done = Amount::default();
         let (mut problems, mut skipped, mut stopped) = (vec![], 0, false);
         let mut unknown = 0;
@@ -936,8 +949,8 @@ pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(Strin
             watch.wear(&known, &mut drive, &before, 0, r.as_ref().map_or(0, |r| r.files.bytes), Whole::No);
             let r = r.map_err(say)?;
             done = Amount { files: done.files + r.files.files, bytes: done.bytes + r.files.bytes };
-            watch.before = Amount { files: done.files + r.skipped, bytes: done.bytes };
             skipped += r.skipped;
+            watch.before = Amount { files: done.files + skipped, bytes: done.bytes };
             unknown += r.unknown;
             stopped |= r.stopped;
             library.found_damaged(uuid, r.damaged, false);
@@ -1013,5 +1026,17 @@ mod tests {
         for (n, s) in [(0, "0 files"), (1, "1 file"), (999, "999 files"), (1000, "1,000 files"), (1_234_567, "1,234,567 files")] {
             assert_eq!(super::files(n), s);
         }
+    }
+
+    #[test]
+    fn a_job_that_ended_waits_for_nothing() {
+        use std::sync::atomic::Ordering;
+        let r = std::sync::Arc::new(super::Running::default());
+        let alone = r.alone().unwrap();
+        r.waiting.store(true, Ordering::SeqCst);
+        assert!(!r.uses_drive());
+        drop(alone);
+        let _next = r.alone().unwrap();
+        assert!(r.uses_drive() && r.between().is_none(), "somebody else could use the drive now");
     }
 }

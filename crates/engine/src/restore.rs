@@ -156,7 +156,7 @@ impl Fetch {
                 Destination::Original if *skip == 0 => (None, 0),
                 Destination::Original => {
                     let base = origins.entry((&index.uuid, names[..4].to_vec())).or_insert_with(|| match index.find(&names[..4]) {
-                        Some(Entry::Dir(d)) => origin_of(d).map(PathBuf::from).filter(|b| b.is_absolute()).and_then(|b| paths::exact(&b).ok()),
+                        Some(Entry::Dir(d)) => origin_of(d).filter(|o| paths::is_origin(o)).and_then(|o| paths::exact(Path::new(&o)).ok()),
                         _ => None,
                     });
                     (base.clone(), 4)
@@ -232,6 +232,7 @@ impl Fetch {
         progress.pace.ahead = far.iter().filter(|f| **f).count() as u64;
         progress.left = Some(progress.pace.left(progress.all_bytes));
         let mut reader = Reader::new(drive, volume);
+        let top = if let Destination::Folder(f) = &self.to { paths::exact(f).ok() } else { None };
         for ((wanted, file), far) in files.into_iter().zip(far) {
             let mut place = wanted.place.clone();
             if watch.stop() {
@@ -242,7 +243,6 @@ impl Fetch {
             if far {
                 progress.pace.wind(Instant::now());
             }
-            let key = |p: &Path| if cfg!(windows) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() };
             let twice = self.written.contains(&key(&place));
             let there = fs::symlink_metadata(&place).ok();
             let keep_both = twice || existing == Existing::KeepBoth && there.is_some();
@@ -263,7 +263,7 @@ impl Fetch {
             let mut problem = |what: String| done.problems.push(Problem { path: paths::plain(&place), what });
             let after = progress.bytes + file.length;
             let mut stopped = false;
-            let result = one(&mut reader, file, &place, &mut progress, watch, &mut stopped);
+            let result = one(&mut reader, file, &place, top.as_deref(), &mut self.written, &mut progress, watch, &mut stopped);
             if stopped {
                 done.stopped = true;
                 break;
@@ -462,6 +462,11 @@ fn walk<'a>(folder: &'a Folder, path: &mut Vec<&'a str>, each: &mut dyn FnMut(&[
     }
 }
 
+/// How places are told apart: Windows takes A and a for the same.
+fn key(p: &Path) -> String {
+    if cfg!(windows) { p.to_string_lossy().to_lowercase() } else { p.to_string_lossy().into_owned() }
+}
+
 /// Works out where things go.
 struct Target {
     /// How many names at the start of a path on tape don't matter on disk.
@@ -478,8 +483,8 @@ impl Target {
             }
             Destination::Original => {
                 // The folder of the drive or share knows what it was called.
-                if let Some((n, base)) = (1..=pick.len()).find_map(|n| Some((n, PathBuf::from(source.origin(&pick[..n])?)))).filter(|(_, b)| b.is_absolute()) {
-                    return Ok(Target { skip: n, base: paths::exact(&base).map_err(Error::File)? });
+                if let Some((n, base)) = (1..=pick.len()).find_map(|n| Some((n, source.origin(&pick[..n])?))).filter(|(_, o)| paths::is_origin(o)) {
+                    return Ok(Target { skip: n, base: paths::exact(Path::new(&base)).map_err(Error::File)? });
                 }
                 Err(Error::Refused("OpenLTO doesn't know where this was originally. Restore it to a folder instead.".into()))
             }
@@ -493,11 +498,15 @@ impl Target {
 }
 
 /// Restores one file. It gets its real name only once it's complete, so a restore that's cut off leaves no half files
-/// that look whole. Says whether it matches its checksum, if it has one.
-fn one<T: Transport>(reader: &mut Reader<'_, T>, file: &File, place: &Path, progress: &mut Progress, watch: &mut dyn Watch, stopped: &mut bool) -> Result<Option<bool>> {
+/// that look whole. Says whether it matches its checksum, if it has one. `top` is the folder that nothing may lead out of.
+#[allow(clippy::too_many_arguments)] // All of them change from file to file.
+fn one<T: Transport>(reader: &mut Reader<'_, T>, file: &File, place: &Path, top: Option<&Path>, written: &mut HashSet<String>, progress: &mut Progress, watch: &mut dyn Watch, stopped: &mut bool) -> Result<Option<bool>> {
     let folder = place.parent().unwrap_or(place);
     fs::create_dir_all(folder).map_err(Error::File)?;
     if let Some(target) = &file.link {
+        if top.is_some_and(|t| !stays_in(t, folder, target)) {
+            return Err(Error::Unreadable(format!("It's a link to {target}, which isn't in the folder you're restoring to, so OpenLTO left it out")));
+        }
         return link(target, place).map(|()| Some(true)).map_err(Error::File);
     }
     let part = folder.join(format!(".openlto-{}-{}.part", std::process::id(), file.id));
@@ -510,7 +519,17 @@ fn one<T: Transport>(reader: &mut Reader<'_, T>, file: &File, place: &Path, prog
         out.flush().map_err(Error::File)?;
         drop(out);
         let good = checked.matches != Some(false);
-        let place = if good { place.to_path_buf() } else { place.with_file_name(damaged_name(place)) };
+        let place = if good {
+            place.to_path_buf()
+        } else {
+            // Nobody asked for a damaged copy, so it never takes the place of anything.
+            let name = damaged_name(place);
+            let free = |p: &PathBuf| fs::symlink_metadata(p).is_err() && !written.contains(&key(p));
+            let names = std::iter::once(name.clone()).chain((2..).map(|n| paths::numbered(&name, n)));
+            let place = names.map(|n| place.with_file_name(n)).find(free).unwrap_or_else(|| place.with_file_name(&name));
+            written.insert(key(&place));
+            place
+        };
         set_times(&part, false, &file.times).map_err(Error::File)?;
         // Windows won't replace a read-only file. Whether it should be replaced was decided before.
         if let Ok(m) = fs::symlink_metadata(&place) {
@@ -530,6 +549,22 @@ fn one<T: Transport>(reader: &mut Reader<'_, T>, file: &File, place: &Path, prog
         let _ = fs::remove_file(&part);
     }
     result
+}
+
+/// Whether a link in `folder` leads to something in `top`. If one didn't, the next restore could write through it to any
+/// place. `..` only counts at the beginning: behind another link, nobody knows where it leads.
+fn stays_in(top: &Path, folder: &Path, target: &str) -> bool {
+    let Ok(below) = folder.strip_prefix(top) else { return false };
+    let (mut depth, mut down) = (below.components().count(), false);
+    for part in target.split('/') {
+        match part {
+            ".." if down || depth == 0 => return false,
+            ".." => depth -= 1,
+            "" | "." => {}
+            _ => down = true,
+        }
+    }
+    !target.is_empty() && !target.starts_with('/')
 }
 
 fn damaged_name(place: &Path) -> String {
@@ -582,4 +617,18 @@ fn set_times(place: &Path, _dir: bool, t: &openlto_ltfs::index::Times) -> io::Re
         times.set_created(t.created.into())
     };
     o.open(place)?.set_times(times)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_that_lead_out() {
+        let (top, folder) = (Path::new("/out"), Path::new("/out/a/b"));
+        for (target, stays) in [("c", true), ("../c", true), ("../../c/d", true), ("./c", true), ("../../../c", false), ("/etc", false), ("/out/a", false), ("c/../../..", false), ("c/..", false), ("", false)] {
+            assert_eq!(stays_in(top, folder, target), stays, "{target}");
+        }
+        assert!(!stays_in(top, Path::new("/elsewhere"), "c"));
+    }
 }

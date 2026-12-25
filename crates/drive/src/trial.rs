@@ -2,7 +2,7 @@
 //! every byte back, watching speed and temperature.
 
 use crate::speed::{redone, rewrites};
-use crate::tape::{Found, Room, Writer, BLOCK_SIZE};
+use crate::tape::{Found, Room, Writer, BLOCK_SIZE, TOO_SMALL};
 use crate::{Alert, Attribute, Cartridge, Contents, Drive, LogPage};
 use openlto_scsi::{Error, Result, Transport};
 use std::time::{Duration, Instant};
@@ -128,16 +128,22 @@ struct Trial<'a, 'b, T: Transport> {
     hottest: u64,
     buffer: Vec<u8>,
     expected: Vec<u8>,
+    /// The most the adapter moves at once.
+    most: usize,
 }
 
 /// Runs the trial. **Erases the tape** named in the options and no other.
 pub fn run<T: Transport>(drive: &mut Drive<T>, options: &Options, say: &mut dyn FnMut(&str), at: &mut dyn FnMut(Stage, u64), stop: &dyn Fn() -> bool) -> Result<Summary> {
+    let most = drive.max_transfer().unwrap_or(usize::MAX).min(2 * BLOCK_SIZE);
+    if most < BLOCK_SIZE {
+        return Err(Error::Unsupported(TOO_SMALL.into()));
+    }
     let (w, before) = Writer::begin(drive, &options.serial)?;
     say(&format!("Erasing and testing tape {}", options.serial));
     if let Some(crate::Cartridge { contents: Some(Contents::Ltfs(v)), .. }) = &before.cartridge {
         say(&format!("It held an LTFS volume formatted by {}", v.program));
     }
-    let mut t = Trial { w, say, at, stop, hottest: 0, buffer: vec![0; 2 * BLOCK_SIZE], expected: vec![0; 2 * BLOCK_SIZE] };
+    let mut t = Trial { w, say, at, stop, hottest: 0, buffer: vec![0; most], expected: vec![0; most], most };
     t.w.lock(true)?;
     let result = t.all(options, before.cartridge.as_ref(), before.made_with());
     // Whatever happened, the eject button has to work again.
@@ -230,7 +236,7 @@ impl<T: Transport> Trial<'_, '_, T> {
         if (self.stop)() {
             return Err(Error::Unsupported("Stopped, as asked".into()));
         }
-        let now = self.w.drive().log(0x0D)?.number(0).unwrap_or(0);
+        let now = self.w.drive().log(0x0D)?.degrees().unwrap_or(0);
         self.hottest = self.hottest.max(now);
         if now >= TOO_HOT {
             return Err(Error::Unsupported(format!("{STOPPED_HOT} {now} °C. Let it cool down and improve the airflow")));
@@ -311,9 +317,9 @@ impl<T: Transport> Trial<'_, '_, T> {
 
     fn basics(&mut self) -> Result<()> {
         // Partition 0: three blocks, a mark, three blocks, a mark.
-        const SIZES: [usize; 6] = [1, 511, 4096, 65_536, BLOCK_SIZE, 1_000_000];
+        let sizes = [1, 511, 4096, 65_536, BLOCK_SIZE, self.most.min(1_000_000)];
         self.w.append_to(0)?;
-        for (i, len) in SIZES.into_iter().enumerate() {
+        for (i, len) in sizes.into_iter().enumerate() {
             self.put(i as u64, len)?;
             if i % 3 == 2 {
                 self.w.filemarks(1)?;
@@ -325,7 +331,7 @@ impl<T: Transport> Trial<'_, '_, T> {
         self.w.filemarks(1)?;
 
         self.w.drive().locate(0, 0)?;
-        for (i, len) in SIZES.into_iter().enumerate() {
+        for (i, len) in sizes.into_iter().enumerate() {
             self.check(i as u64, len)?;
             if i % 3 == 2 {
                 self.expect(Found::Filemark)?;
@@ -333,7 +339,7 @@ impl<T: Transport> Trial<'_, '_, T> {
         }
         self.expect(Found::EndOfData)?;
         self.w.drive().locate(0, 5)?;
-        self.check(4, SIZES[4])?;
+        self.check(4, sizes[4])?;
         self.w.drive().rewind()?;
         self.w.drive().space_filemarks(1)?;
         self.at(0, 4)?;

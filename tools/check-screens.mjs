@@ -40,5 +40,5 @@ try {
   if (errors.length) { bad++; console.log(errors.join('\n')); }
   // Its own way out also ends the processes it started.
   await Promise.race([ask('Browser.close'), sleep(2000)]);
-} finally { server.kill(); edge.kill(); }
+} finally { server.kill(); edge.kill(); await sleep(500); try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} }
 console.log(bad ? `${bad} problems` : 'Every screen and dialog shows up at every size'); process.exit(bad ? 1 : 0);

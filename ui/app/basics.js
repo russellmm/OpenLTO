@@ -55,7 +55,7 @@ function values(o, n) {
 function size(n) {
   let unit = 'bytes';
   for (const next of ['KB', 'MB', 'GB', 'TB']) { if (n < 999.5) break; n /= 1000; unit = next; }
-  if (unit === 'bytes') return n === 1 ? '1 byte' : `${n} bytes`;
+  if (unit === 'bytes') return n === 1 ? '1 byte' : `${Math.round(n)} bytes`;
   return `${unit === 'TB' ? n.toFixed(2) : n < 9.95 ? n.toFixed(1) : Math.round(n)} ${unit}`;
 }
 const number = n => n.toLocaleString('en-US');
@@ -88,6 +88,7 @@ const tag = (kind, text) => html`<span class="tag ${kind}">${icon({ good: 'ok', 
 const note = (kind, text) => html`<div class="note ${kind}">${icon({ plain: 'tapes', good: 'ok' }[kind] || 'warn')}<p>${text}</p></div>`;
 /** `done` is how much of the tape has gone from the left reel to the right one. */
 function reels(done, still) {
+  done = Math.min(1, Math.max(0, done || 0));
   const full = 104, hub = 40, pack = f => Math.sqrt(hub ** 2 + f * (full ** 2 - hub ** 2)), l = pack(1 - done), r = pack(done);
   // Where the tape leaves a reel: the line from the guide just touches what's wound on it.
   const touch = (x, rad, gx, side) => { const dx = gx - x, dy = 262 - 118, far = Math.hypot(dx, dy), a = Math.atan2(dy, dx) + side * Math.acos(rad / far); return `${(x + rad * Math.cos(a)).toFixed(1)} ${(118 + rad * Math.sin(a)).toFixed(1)}`; };
@@ -107,7 +108,7 @@ const slot = () => raw(`<svg class="reels" viewBox="0 0 480 290" role="img" aria
 const stack = ok => raw(`<svg class="reels" viewBox="0 0 480 290" role="img" aria-label="${ok ? 'Everything is fine' : 'Something isn’t right'}">${[0, 1, 2].map(n => `<g transform="translate(${64 + n * 58} ${74 - n * 26})"><rect width="236" height="200" rx="11" fill="${['#573a69', '#694780', '#7f5a97'][n]}"/><rect width="236" height="13" rx="6" fill="#ffffff26"/></g>`).join('')}
   <rect x="206" y="52" width="184" height="50" rx="4" fill="#fff"/><path d="M220 70h96M220 84h60" stroke="#7f5a97" stroke-width="5" stroke-linecap="round"/><circle cx="298" cy="166" r="42" fill="#fff"/><path d="${ok ? 'M278 167l14 14 27-29' : 'M298 146v24M298 184v.5'}" fill="none" stroke="#5b3a70" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`);
 function cartridge(t) {
-  const c = { ours: ['#694780', '#8a659f'], other: ['#6a666e', '#88848c'], blank: ['#8d74a0', '#a893b7'], clean: ['#c0602a', '#d98351'] }[t.kind], full = Math.min(1, t.full);
+  const c = { ours: ['#694780', '#8a659f'], other: ['#6a666e', '#88848c'], blank: ['#8d74a0', '#a893b7'], clean: ['#c0602a', '#d98351'] }[t.kind], full = Math.min(1, t.full || 0);
   return raw(`<svg viewBox="0 0 150 124" aria-hidden="true"><rect x="2" y="2" width="146" height="120" rx="9" fill="${c[0]}"/><path d="M11 2h128a9 9 0 0 1 9 9H2a9 9 0 0 1 9-9z" fill="${c[1]}"/>
     <rect x="16" y="24" width="118" height="34" rx="3" fill="#fff"/>${t.kind === 'blank' ? '' : `<path d="M25 36h62M25 46h38" stroke="${c[0]}" stroke-width="4" stroke-linecap="round"/>`}
     ${t.kind === 'clean' || t.kind === 'other' ? '' : `<rect x="16" y="100" width="118" height="7" rx="3.5" fill="#00000040"/><rect x="16" y="100" width="${118 * full}" height="7" rx="3.5" fill="#fff"/>`}

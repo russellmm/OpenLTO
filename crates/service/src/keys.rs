@@ -4,6 +4,7 @@
 //! They're in OpenLTO's own folder, which only this person and administrators can read. That's enough for what this is
 //! about: a tape that's lost or stolen.
 
+use crate::disk::{only_owner, replace, For};
 use crate::library::now;
 use crate::{lock, say, Answer};
 use openlto_drive::crypt::Key;
@@ -34,7 +35,7 @@ struct Kept {
     saved: bool,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct All {
     keys: Vec<Kept>,
@@ -56,13 +57,21 @@ impl Keys {
             Err(e) if e.kind() == io::ErrorKind::NotFound => All::default(),
             Err(e) => return Err(e),
         };
+        // Versions up to 1.0.7 let others on the same Linux computer read it.
+        only_owner(&path, true);
         Ok(Keys { path, all: Mutex::new(all) })
     }
 
-    fn save(&self, all: &All) -> Answer<()> {
-        let text = serde_json::to_string_pretty(all).map_err(say)?;
-        let new = self.path.with_extension("new");
-        std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, &self.path)).map_err(|e| format!("OpenLTO couldn't save your keys: {e}."))
+    /// Changes something, first on the disk. If that doesn't work, nothing has changed: a key that's only in memory would be
+    /// gone the next time, and what it encrypted with it.
+    fn change(&self, change: impl FnOnce(&mut All)) -> Answer<()> {
+        let mut all = lock(&self.all);
+        let mut next = all.clone();
+        change(&mut next);
+        let text = serde_json::to_string_pretty(&next).map_err(say)?;
+        replace(&self.path, &text, For::Owner).map_err(|e| format!("OpenLTO couldn't save your keys: {e}."))?;
+        *all = next;
+        Ok(())
     }
 
     /// For the window, without the keys themselves.
@@ -85,12 +94,10 @@ impl Keys {
 
     fn add(&self, code: &str, saved: bool) -> Answer<String> {
         let id = number(code)?;
-        let mut all = lock(&self.all);
-        match all.keys.iter_mut().find(|k| k.code == code) {
+        self.change(|all| match all.keys.iter_mut().find(|k| k.code == code) {
             Some(k) => k.saved |= saved,
             None => all.keys.push(Kept { id: id.clone(), made: now(), code: code.into(), saved }),
-        }
-        self.save(&all)?;
+        })?;
         Ok(id)
     }
 
@@ -116,9 +123,7 @@ impl Keys {
         if tidy(typed) != k.code[CODE - PROOF..] {
             return Err("That isn't the end of the code. Look at the last two groups in the copy you saved.".into());
         }
-        let mut all = lock(&self.all);
-        all.keys.iter_mut().filter(|k| k.id == id).for_each(|k| k.saved = true);
-        self.save(&all)
+        self.change(|all| all.keys.iter_mut().filter(|k| k.id == id).for_each(|k| k.saved = true))
     }
 
     /// For encrypting a tape.
@@ -147,19 +152,21 @@ impl Keys {
 
     /// Remembers that a tape is encrypted with this key, or isn't.
     pub fn note(&self, serial: &str, id: Option<&str>) -> Answer<()> {
-        let mut all = lock(&self.all);
-        let before = match id {
-            Some(id) => all.tapes.insert(serial.into(), id.into()),
-            None => all.tapes.remove(serial),
-        };
-        if before.as_deref() == id { Ok(()) } else { self.save(&all) }
+        if self.of_tape(serial).as_deref() == id {
+            return Ok(());
+        }
+        self.change(|all| match id {
+            Some(id) => drop(all.tapes.insert(serial.into(), id.into())),
+            None => drop(all.tapes.remove(serial)),
+        })
     }
 }
 
 fn key(k: &Kept) -> Answer<Key> {
-    let b = read(&k.code)?;
+    let mut b = read(&k.code)?;
     let mut secret = [0u8; PARTS.1];
     secret.copy_from_slice(&b[PARTS.0..PARTS.0 + PARTS.1]);
+    openlto_scsi::wipe(&mut b);
     Ok(Key { name: format!("{PREFIX}{}", k.id), secret })
 }
 
@@ -270,6 +277,46 @@ mod tests {
         std::fs::write(dir.join("keys.json"), "{ damaged").unwrap();
         assert!(Keys::open(&dir).is_err());
         assert_eq!(std::fs::read_to_string(dir.join("keys.json")).unwrap(), "{ damaged");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A key that couldn't be saved doesn't exist, and nobody can encrypt a tape with it.
+    #[test]
+    fn what_is_not_saved_did_not_happen() {
+        let (dir, k) = keys("unsaved");
+        let id = k.make().unwrap();
+        let code = k.kept(&id).unwrap().code;
+        // A folder is in the way of the new file.
+        std::fs::create_dir(dir.join("keys.new")).unwrap();
+        assert!(k.make().unwrap_err().contains("couldn't save your keys"));
+        assert!(k.confirm(&id, &code[CODE - PROOF..]).is_err());
+        assert!(k.note("TAPE1", Some(&id)).is_err());
+        assert_eq!((k.list().as_array().unwrap().len(), k.kept(&id).unwrap().saved, k.of_tape("TAPE1")), (1, false, None));
+        std::fs::remove_dir(dir.join("keys.new")).unwrap();
+        k.confirm(&id, &code[CODE - PROOF..]).unwrap();
+        assert!(Keys::open(&dir).unwrap().for_a_tape(&id).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nobody_else_can_read_them() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (dir, k) = keys("private");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        k.make().unwrap();
+        let at = dir.join("keys.json");
+        assert_eq!(mode(&at), 0o600);
+        // As an older version left it.
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o644)).unwrap();
+        drop(Keys::open(&dir).unwrap());
+        assert_eq!(mode(&at), 0o600);
+        // A copy somebody saves, also over a file that others can read.
+        let sheet = dir.join("sheet.txt");
+        std::fs::write(&sheet, "old").unwrap();
+        std::fs::set_permissions(&sheet, std::fs::Permissions::from_mode(0o644)).unwrap();
+        crate::disk::write(&sheet, "new", For::Owner).unwrap();
+        assert_eq!((mode(&sheet), std::fs::read_to_string(&sheet).unwrap()), (0o600, "new".into()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

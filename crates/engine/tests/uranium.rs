@@ -126,3 +126,55 @@ fn nothing_can_be_added_and_nothing_is_guessed() {
     assert!(open_any(&mut Drive::new(v)).is_err());
     let _: fn(&mut Drive<VirtualDrive>) -> openlto_ltfs::Result<Volume> = open_any;
 }
+
+/// A list with names that Windows doesn't have, as somebody could make one. They all stay in the folder.
+#[test]
+fn names_that_lead_somewhere_else() {
+    let files: Files = vec![(r"D:\..\..\..\..\..\..\up.txt", b"up".to_vec()), (r"D:\/openlto-root.txt", b"root".to_vec()), (r"\\a/../../b\c/../../..\share.txt", b"share".to_vec()), (r"D:\Mail\.\ok.txt", b"ok".to_vec())];
+    let (b, mut drive) = tape("escape", &files, None, 0);
+    let v = open_any(&mut drive).unwrap();
+    // The list on the computer has to be readable, too.
+    assert_eq!(Index::parse(&v.index.to_xml().unwrap()).unwrap().root, v.index.root);
+    let to = b.0.join("a").join("b").join("out");
+    let r = restore(&mut drive, &v, &[vec![]], &Destination::Folder(to.clone()), Existing::Skip, &mut Nobody).unwrap();
+    assert_eq!((r.files.files, r.problems.len()), (4, 0), "{:?}", r.problems);
+    fn count(d: &std::path::Path) -> usize {
+        fs::read_dir(d).unwrap().flatten().map(|e| if e.path().is_dir() { count(&e.path()) } else { 1 }).sum()
+    }
+    assert_eq!(count(&to), 4);
+    assert_eq!(count(&b.0.join("a")), 4);
+}
+
+/// The number of files is damaged. What's really on the tape is all that's read, and no memory is taken for the rest.
+#[test]
+fn a_list_that_says_it_is_much_longer() {
+    let (b, drive) = tape("long", &some(), None, 0);
+    drop(drive);
+    let at = b.0.join("tape").join("partition0.dat");
+    let mut d = fs::read(&at).unwrap();
+    d[5 + 263..5 + 267].copy_from_slice(&20_000_000u32.to_le_bytes());
+    fs::write(&at, d).unwrap();
+    let mut v = VirtualDrive::new();
+    v.insert(Tape::open(&b.0.join("tape")).unwrap()).unwrap();
+    assert!(open_any(&mut Drive::new(v)).unwrap_err().to_string().contains("ends early"));
+}
+
+/// The length in front of a piece is damaged.
+#[test]
+fn a_piece_that_says_it_is_much_longer() {
+    let (b, drive) = tape("piece", &vec![(r"D:\small.bin", noise(20_000)), (r"D:\big.bin", noise(500_000))], None, 0);
+    drop(drive);
+    let at = b.0.join("tape").join("partition0.dat");
+    let mut d = fs::read(&at).unwrap();
+    let head = [20_000u32.to_le_bytes(), 20_000u32.to_le_bytes()].concat();
+    let i = d.windows(8).position(|w| w == head).unwrap();
+    d[i..i + 8].copy_from_slice(&[3_000_000_000u32.to_le_bytes(), 3_000_000_000u32.to_le_bytes()].concat());
+    fs::write(&at, d).unwrap();
+    let mut v = VirtualDrive::new();
+    v.insert(Tape::open(&b.0.join("tape")).unwrap()).unwrap();
+    let mut drive = Drive::new(v);
+    let v = open_any(&mut drive).unwrap();
+    let r = restore(&mut drive, &v, &[vec![]], &Destination::Folder(b.0.join("out")), Existing::Skip, &mut Nobody).unwrap();
+    assert_eq!((r.files.files, r.problems.len()), (1, 1));
+    assert!(r.problems[0].what.contains("pieces don't fit together"), "{}", r.problems[0].what);
+}

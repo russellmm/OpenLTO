@@ -183,15 +183,16 @@ impl History {
         let mut missing = None;
         let mut next = Base { volume: volume.into(), serial: String::new(), tape: String::new(), path: run.join("/"), generation: 0 };
         loop {
-            let path: Vec<&str> = next.path.split('/').collect();
-            let found = tapes.iter().find(|t| t.uuid == next.volume).and_then(|t| t.find(&path));
-            let known = chain.iter().any(|(r, _)| r.volume == next.volume && refs(&r.path) == path);
+            // The same name can be written in two ways, and has to be known again in either.
+            let path: Vec<String> = next.path.split('/').map(name::tidy).collect();
+            let found = tapes.iter().find(|t| t.uuid == next.volume).and_then(|t| t.find(&refs(&path)));
+            let known = chain.iter().any(|(r, _)| r.volume == next.volume && r.path == path);
             // No tape that OpenLTO wrote goes round in circles, but tapes can come from anywhere.
             let Some(Entry::Dir(d)) = found.filter(|_| !known) else {
                 missing = Some(next);
                 break;
             };
-            chain.push((Run { volume: next.volume.clone(), path: path.iter().map(|n| name::tidy(n)).collect() }, d));
+            chain.push((Run { volume: next.volume.clone(), path }, d));
             match based_on(d) {
                 Some(b) => next = b,
                 None => break,
@@ -379,5 +380,24 @@ mod tests {
         let h = History::of(&[&tape], "u", &[TOP, "J", "1"]).unwrap();
         assert_eq!((h.runs.len(), h.missing.is_some()), (1, true));
         assert!(History::of(&[&tape], "u", &[TOP, "J", "2"]).is_none());
+    }
+
+    /// A backup that continues itself, under a name written the way a Mac does.
+    #[test]
+    fn round_in_circles() {
+        let path = "OpenLTO/Cafe\u{301}/run";
+        let mut index = Index::new("31278ec1-4569-46bf-abb5-3740b3921b39", "T");
+        let mut run = Dir::new(3, Default::default());
+        run.xattrs.push(Base { volume: index.uuid.clone(), serial: "S".into(), tape: "T".into(), path: path.into(), generation: 0 }.note());
+        let mut inside = Entry::Dir(run);
+        for n in ["run", "Caf\u{e9}", TOP] {
+            let mut d = Dir::new(2, Default::default());
+            d.entries.insert(n.into(), inside);
+            inside = Entry::Dir(d);
+        }
+        let Entry::Dir(root) = inside else { unreachable!() };
+        index.root = root;
+        let h = History::of(&[&index], &index.uuid, &path.split('/').collect::<Vec<_>>()).unwrap();
+        assert!(h.runs.len() == 1 && h.missing.is_some());
     }
 }

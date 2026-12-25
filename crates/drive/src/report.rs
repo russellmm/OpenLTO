@@ -95,7 +95,7 @@ pub fn status<T: Transport>(drive: &mut Drive<T>) -> Result<Report> {
 
     let block_limits = ask!("Block sizes", drive.block_limits());
     let densities = ask!("Supported tapes", drive.densities(false)).unwrap_or_default();
-    let temperature = ask!("Temperature", drive.log(0x0D)).and_then(|p| p.number(0));
+    let temperature = ask!("Temperature", drive.log(0x0D)).and_then(|p| p.degrees());
     let compression = ask!("Compression", drive.compression());
     let alerts = ask!("Warnings", drive.alerts());
     let cleaning_need = ask!("Whether it needs cleaning", drive.cleaning_need());

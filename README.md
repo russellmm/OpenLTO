@@ -116,6 +116,7 @@ To check on Windows that every screen shows up at different window sizes:
 ```
 cargo build --release -p openlto-service --example window-server
 node tools/check-screens.mjs
+node tools/check-window.mjs
 ```
 
 There's also a command line: `cargo run --release -p openlto-cli -- help`.

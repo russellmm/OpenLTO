@@ -83,6 +83,21 @@ impl SgDevice {
     }
 }
 
+/// Whether a command got to the drive and back, going by what the adapter and its driver say. What the drive itself says is
+/// something else.
+fn arrived(host: u16, driver: u16) -> Result<()> {
+    /// The driver only mentions that the drive explained an error.
+    const DRIVER_SENSE: u16 = 0x08;
+    const DRIVER_TIMEOUT: u16 = 0x06;
+    match (host, driver & 0x0F) {
+        (0, 0 | DRIVER_SENSE) => Ok(()),
+        (DID_NO_CONNECT, _) => Err(Error::Disconnected),
+        (DID_TIME_OUT, _) | (0, DRIVER_TIMEOUT) => Err(Error::Io(std::io::ErrorKind::TimedOut.into())),
+        (0, other) => Err(Error::Io(std::io::Error::other(format!("the adapter's driver reported error {other:02X}h")))),
+        (other, _) => Err(Error::Io(std::io::Error::other(format!("the adapter reported error {other:02X}h")))),
+    }
+}
+
 impl Transport for SgDevice {
     fn max_transfer(&self) -> Option<usize> {
         self.max_transfer
@@ -119,12 +134,7 @@ impl Transport for SgDevice {
                 _ => Error::Io(e),
             });
         }
-        match hdr.host_status {
-            0 => {}
-            DID_NO_CONNECT => return Err(Error::Disconnected),
-            DID_TIME_OUT => return Err(Error::Io(std::io::ErrorKind::TimedOut.into())),
-            other => return Err(Error::Io(std::io::Error::other(format!("the adapter reported error {other:02X}h")))),
-        }
+        arrived(hdr.host_status, hdr.driver_status)?;
         let sense = (hdr.status == status::CHECK_CONDITION).then(|| Sense::parse(&sense[..(hdr.sb_len_wr as usize).min(SENSE_LEN)])).flatten();
         Ok(Completion { status: hdr.status, transferred: len.saturating_sub(hdr.resid.max(0) as usize), sense })
     }
@@ -138,6 +148,15 @@ mod tests {
     fn header_matches_the_kernel() {
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<SgIoHdr>(), 88);
+    }
+
+    #[test]
+    fn trouble_on_the_way() {
+        assert!(arrived(0, 0).is_ok() && arrived(0, 8).is_ok());
+        assert!(matches!(arrived(DID_NO_CONNECT, 0), Err(Error::Disconnected)));
+        for (host, driver) in [(DID_TIME_OUT, 0), (0, 6), (7, 0), (0, 4), (0, 0x15)] {
+            assert!(matches!(arrived(host, driver), Err(Error::Io(_))), "{host} {driver}");
+        }
     }
 
     #[test]

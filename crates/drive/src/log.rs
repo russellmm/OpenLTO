@@ -39,6 +39,15 @@ impl LogPage {
         big_endian(v)
     }
 
+    /// From the temperature page: °C, in the second of two bytes. FFh there means that the drive can't tell.
+    pub fn degrees(&self) -> Option<u64> {
+        match self.get(0)? {
+            [_, 0xFF] => None,
+            [_, t] => Some(*t as u64),
+            _ => None,
+        }
+    }
+
     pub fn text(&self, code: u16) -> Option<String> {
         self.get(code).map(text).filter(|s| !s.is_empty())
     }
@@ -53,6 +62,13 @@ mod tests {
         let b = [0x14, 0, 0, 18, 0, 0, 3, 4, 0, 0, 1, 2, 0, 8, 3, 2, 0xFF, 0xFF, 0, 0x40, 3, 0];
         let p = LogPage::parse(0x14, &b).unwrap();
         assert_eq!((p.number(0), p.number(8), p.number(9), p.text(0x40)), (Some(258), None, None, None));
+    }
+
+    #[test]
+    fn degrees() {
+        let page = |t: u8| LogPage::parse(0x0D, &[0x0D, 0, 0, 6, 0, 0, 3, 2, 0, t]).unwrap().degrees();
+        assert_eq!((page(44), page(0xFF)), (Some(44), None));
+        assert_eq!(LogPage::parse(0x0D, &[0x0D, 0, 0, 0]).unwrap().degrees(), None);
     }
 
     #[test]

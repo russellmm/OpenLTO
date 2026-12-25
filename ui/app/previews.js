@@ -1,5 +1,6 @@
 // Small pictures of photos and videos, made from the files on this computer.
-const PICTURE_TYPES = new Set([...GROUPS[0][1], ...GROUPS[1][1]]);
+const NO_PICTURES = ['.psb', '.xmp', '.braw', '.r3d']; // photos and videos that OpenLTO can't make a picture of
+const PICTURE_TYPES = new Set([...GROUPS[0][1], ...GROUPS[1][1]].filter(t => !NO_PICTURES.includes(t)));
 const thumbs = new Map(); // a file's version → its picture, or null if there is none
 let previewsState = null, fetching = false;
 const typeOf = name => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : ''; };
@@ -18,9 +19,13 @@ async function loadThumbs() {
     // It's only there to be quick, so it doesn't have to grow forever.
     if (thumbs.size > 6000) [...thumbs.keys()].slice(0, 3000).forEach(k => thumbs.delete(k));
     draw();
-  } catch (e) { console.error(e); }
+  } catch (e) {
+    // They're asked for again in a few seconds, and not right away: that would go on without a pause.
+    fetching = false;
+    return console.error(e);
+  }
   fetching = false;
-  if (list_.files.some(f => canShow(f) && !thumbs.has(versionOf(f)))) loadThumbs();
+  if (list_?.files.some(f => canShow(f) && !thumbs.has(versionOf(f)))) loadThumbs();
 }
 const NO_PREVIEW = {
   gone: 'There’s no preview because the original file isn’t in this folder anymore. To get one, put the tape in and click “Check every file” on the Tapes screen.',

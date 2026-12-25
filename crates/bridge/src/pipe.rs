@@ -19,6 +19,9 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 const PIPE: &str = r"\\.\pipe\OpenLTO.drive";
 const BUFFER: u32 = 1 << 20;
+/// Reading and writing, and nothing else: whoever talks to the helper can't open a pipe of the same name to play the helper,
+/// and can't change who may use it.
+const TALK: u32 = 0x0012_019B;
 
 /// Only one conversation at a time may have the drive.
 static DRIVE: Mutex<()> = Mutex::new(());
@@ -59,6 +62,11 @@ pub fn serve(allowed: Vec<String>, say: fn(&str)) -> io::Error {
     loop {
         let mut pipe = match listen(PIPE, first) {
             Ok(p) => p,
+            // Too many conversations for a moment, or somebody left before saying anything.
+            Err(e) if !first && matches!(e.raw_os_error().map(|n| n as u32), Some(ERROR_PIPE_BUSY | ERROR_BROKEN_PIPE | ERROR_NO_DATA)) => {
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
             Err(e) => return e,
         };
         first = false;
@@ -66,6 +74,8 @@ pub fn serve(allowed: Vec<String>, say: fn(&str)) -> io::Error {
         std::thread::spawn(move || match answer(&mut pipe, &Real, &allowed, &WINDING, alone) {
             Ok(End::Left) => {}
             Ok(End::Quit) => {
+                // Whoever asked should still hear the answer.
+                let _ = pipe.sync_all();
                 // Never leave in the middle of somebody's work.
                 drop(DRIVE.lock());
                 std::process::exit(0);
@@ -92,7 +102,7 @@ fn connect_to(name: &str) -> Result<Option<Remote<File>>> {
     let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     for _ in 0..50 {
         // The other side learns who this is, and can't act in this user's name.
-        match File::options().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(name) {
+        match File::options().access_mode(TALK).security_qos_flags(SECURITY_IDENTIFICATION).open(name) {
             Ok(f) => return Remote::new(f).map(Some),
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             // Between two conversations there may be no free pipe for a moment.
@@ -163,7 +173,9 @@ impl Access {
             let len = (0..).take_while(|i| *sid.add(*i) != 0).count();
             let name = String::from_utf16_lossy(std::slice::from_raw_parts(sid, len));
             LocalFree(sid.cast());
-            let rule: Vec<u16> = format!("D:P(A;;GA;;;{name})S:(ML;;NW;;;ME)").encode_utf16().chain([0]).collect();
+            // A helper without administrator rights has nobody to be careful about, and needs all of them itself.
+            let rule = if is_administrator() { format!("D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;{TALK:#x};;;{name})S:(ML;;NW;;;ME)") } else { format!("D:P(A;;GA;;;{name})S:(ML;;NW;;;ME)") };
+            let rule: Vec<u16> = rule.encode_utf16().chain([0]).collect();
             let mut access: PSECURITY_DESCRIPTOR = null_mut();
             if ConvertStringSecurityDescriptorToSecurityDescriptorW(rule.as_ptr(), SDDL_REVISION_1, &mut access, null_mut()) == 0 {
                 return bad();

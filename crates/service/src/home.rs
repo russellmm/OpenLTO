@@ -65,8 +65,7 @@ impl Place {
         if self.folder.is_none() && self.temporary.is_none() {
             return fs::remove_file(at).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(|e| cannot_write(&e));
         }
-        let (new, text) = (at.with_extension("new"), serde_json::to_string(self).map_err(say)?);
-        fs::write(&new, text).and_then(|()| fs::rename(&new, &at)).map_err(|e| cannot_write(&e))
+        disk::replace(&at, &serde_json::to_string(self).map_err(say)?, disk::For::Anybody).map_err(|e| cannot_write(&e))
     }
 }
 
@@ -81,8 +80,9 @@ pub fn choose_temporary(own: &Path, folder: Option<&Path>) -> Answer<()> {
         if !f.is_absolute() || !f.is_dir() {
             return Err("Choose a folder that exists, with its full path.".into());
         }
-        let probe = f.join(format!("openlto-{}.tmp", std::process::id()));
-        fs::write(&probe, "").and_then(|()| fs::remove_file(&probe)).map_err(|e| cannot_write(&e))?;
+        // Never something that's there already, whatever it leads to.
+        let probe = f.join(format!("openlto-{}-{}.tmp", std::process::id(), openlto_ltfs::Time::now().nanos));
+        File::create_new(&probe).and_then(|_| fs::remove_file(&probe)).map_err(|e| cannot_write(&e))?;
     }
     Place { temporary: folder.map(Path::to_path_buf), ..Place::read(own) }.save(own)
 }
@@ -213,6 +213,8 @@ impl Home {
             return Err(trouble(if folder.is_dir() { "OpenLTO's data isn't in this folder anymore.".into() } else { "This folder isn't available. If it's on an external or network drive, make sure that drive is connected.".into() }));
         }
         fs::create_dir_all(own).and_then(|()| fs::create_dir_all(&folder)).map_err(|e| trouble(cannot_write(&e)))?;
+        // Keys may be in it. A folder somebody chose stays the way it is, because others may use it too.
+        disk::only_owner(own, true);
         let open = Self::use_it(own, &folder, &door).map_err(trouble)?;
         Ok(Home { own: own.into(), door, now: RwLock::new(open), moving: Mutex::new(false), done: AtomicU64::new(0), all: AtomicU64::new(0) })
     }
@@ -347,9 +349,15 @@ impl Home {
             }
             *m = true;
         }
-        let result = self.change_now(&to, use_that);
-        *lock(&self.moving) = false;
-        result
+        /// However this ends, OpenLTO can be used and closed again.
+        struct Moving<'a>(&'a Mutex<bool>);
+        impl Drop for Moving<'_> {
+            fn drop(&mut self) {
+                *lock(self.0) = false;
+            }
+        }
+        let _moving = Moving(&self.moving);
+        self.change_now(&to, use_that)
     }
 
     fn change_now(&self, to: &Path, use_that: bool) -> Answer {
@@ -419,6 +427,9 @@ impl Home {
         }
         let work = || -> io::Result<bool> {
             let (mut a, mut b) = (File::open(from)?, File::create(to)?);
+            // Who may read it stays the same, if this disk knows about that.
+            #[cfg(unix)]
+            let _ = a.metadata().and_then(|m| b.set_permissions(m.permissions()));
             let (mut one, mut two) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
             loop {
                 let n = a.read(&mut one)?;

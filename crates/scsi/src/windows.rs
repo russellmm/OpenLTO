@@ -220,6 +220,12 @@ pub struct AdapterDevice {
     bounce: Aligned,
 }
 
+/// What an adapter's two limits mean in bytes. Zero stands for none. A buffer that doesn't start on a page boundary touches
+/// one page more than its size. Ours always do.
+fn most(bytes: u32, pages: u32) -> Option<usize> {
+    [bytes as usize, (pages as usize).saturating_mul(PAGE)].into_iter().filter(|n| *n > 0).min()
+}
+
 #[repr(C)]
 struct Request {
     spt: SCSI_PASS_THROUGH_DIRECT,
@@ -236,11 +242,7 @@ impl AdapterDevice {
         let ok = unsafe {
             DeviceIoControl(adapter.0, IOCTL_SCSI_GET_CAPABILITIES, null(), 0, (&raw mut caps).cast(), size, &mut got, null_mut())
         };
-        // A buffer that doesn't start on a page boundary touches one page more than its size. Ours always do.
-        let max_transfer = (ok != 0).then(|| {
-            let by_pages = (caps.MaximumPhysicalPages as usize).saturating_mul(PAGE);
-            (caps.MaximumTransferLength as usize).min(if by_pages == 0 { usize::MAX } else { by_pages })
-        });
+        let max_transfer = if ok != 0 { most(caps.MaximumTransferLength, caps.MaximumPhysicalPages) } else { None };
         Ok(AdapterDevice { adapter, bus, target, unit, max_transfer, bounce: Aligned::default() })
     }
 }
@@ -292,8 +294,15 @@ impl Transport for AdapterDevice {
         let size = size_of::<Request>() as u32;
         let p: *mut c_void = (&raw mut rq).cast();
         let mut got = 0u32;
-        if unsafe { DeviceIoControl(self.adapter.0, IOCTL_SCSI_PASS_THROUGH_DIRECT, p, size, p, size, &mut got, null_mut()) } == 0 {
-            return Err(os_error());
+        let ok = unsafe { DeviceIoControl(self.adapter.0, IOCTL_SCSI_PASS_THROUGH_DIRECT, p, size, p, size, &mut got, null_mut()) };
+        // Before anything else, which would change what went wrong.
+        let trouble = (ok == 0).then(os_error);
+        if cdb[0] == crate::opcode::SECURITY_PROTOCOL_OUT && len > 0 {
+            // It had a key in it.
+            crate::wipe(unsafe { std::slice::from_raw_parts_mut(buffer, len) });
+        }
+        if let Some(e) = trouble {
+            return Err(e);
         }
         let transferred = (rq.spt.DataTransferLength as usize).min(len);
         if let Data::In(b) = data {
@@ -338,6 +347,11 @@ mod tests {
         for bad in [r"\\.\Scsi9:", r"\\.\Scsi9:0:4", r"\\.\Scsi9:0:4:0:1", r"\\.\Scsi9:0:400:0", r"\\.\C:"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn limits() {
+        assert_eq!((most(1 << 20, 257), most(1 << 20, 17), most(0, 17), most(1 << 20, 0), most(0, 0)), (Some(1 << 20), Some(17 * PAGE), Some(17 * PAGE), Some(1 << 20), None));
     }
 
     /// One disk and one tape, as Windows lays them out.

@@ -254,6 +254,16 @@ impl Transfer {
 
     /// Adds what was loaded to the new tape. `serial` is its serial number. An error means that nothing more can be added.
     pub fn unload<T: Transport>(&mut self, w: &mut Writer<'_, T>, serial: &str, load: &Load, watch: &mut dyn Watch) -> Result<(Volume, Ended)> {
+        // Nobody should be able to pull the tape out in the middle.
+        w.lock(true)?;
+        let result = self.unload_locked(w, serial, load, watch);
+        let unlocked = w.lock(false);
+        let done = result?;
+        unlocked?;
+        Ok(done)
+    }
+
+    fn unload_locked<T: Transport>(&mut self, w: &mut Writer<'_, T>, serial: &str, load: &Load, watch: &mut dyn Watch) -> Result<(Volume, Ended)> {
         watch.step("Copying to the tape");
         let mut session = Session::begin(w, true)?;
         let index = &session.volume().index;
@@ -293,6 +303,9 @@ impl Transfer {
             progress.files = self.written.files;
             if unsaved >= SAVE_EVERY {
                 session.save()?;
+                if !session.take_lost().is_empty() {
+                    return Err(Error::Full);
+                }
                 unsaved = 0;
             }
         }

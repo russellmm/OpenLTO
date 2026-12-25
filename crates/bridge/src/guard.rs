@@ -40,12 +40,32 @@ fn kind(cdb: &[u8], data: &Data<'_>) -> Result<Kind> {
         // A key changes nothing on the tape, but everything that's written after it.
         (WRITE_6 | WRITE_ATTRIBUTE | SECURITY_PROTOCOL_OUT, Some(_)) | (WRITE_FILEMARKS_6 | FORMAT_MEDIUM, None) => Ok(Kind::Changes),
         // How the tape is divided, and overwrite protection. After the header and one block descriptor.
-        (MODE_SELECT_10, Some(b)) if b.get(7) == Some(&8) && b.get(16).is_some_and(|p| matches!(p & 0x3F, 0x10 | 0x11)) => Ok(Kind::Changes),
+        (MODE_SELECT_10, Some(b)) if at(1) & 1 == 0 && only_pages(b, &[0x10, 0x11]) => Ok(Kind::Changes),
         (MODE_SELECT_10, _) => refuse("other settings"),
         (_, Some(_)) => refuse(name(at(0))),
         // Whether it's harmless is for the read-only list to say.
         _ => Ok(Kind::Harmless),
     }
+}
+
+/// Whether a list of settings has a header, one block descriptor and then nothing but these pages.
+fn only_pages(b: &[u8], allowed: &[u8]) -> bool {
+    let Some((head, mut rest)) = b.split_at_checked(16) else { return false };
+    if head[6..8] != [0, 8] || rest.is_empty() {
+        return false;
+    }
+    while let Some(first) = rest.first() {
+        let len = match (first & 0x40 != 0, rest) {
+            (true, [_, _, h, l, ..]) => 4 + u16::from_be_bytes([*h, *l]) as usize,
+            (false, [_, n, ..]) => 2 + *n as usize,
+            _ => return false,
+        };
+        if !allowed.contains(&(first & 0x3F)) || len > rest.len() {
+            return false;
+        }
+        rest = &rest[len..];
+    }
+    true
 }
 
 impl<T: Transport> Guard<T> {
@@ -62,7 +82,9 @@ impl<T: Transport> Guard<T> {
         cdb[8..10].copy_from_slice(&SERIAL.to_be_bytes());
         cdb[10..14].copy_from_slice(&(b.len() as u32).to_be_bytes());
         let done = self.link.execute(&cdb, Data::In(&mut b), PATIENCE)?;
-        if done.status != status::GOOD {
+        // An answer that took the drive a little effort is one, too. Handed back, it would look as if the command had worked.
+        let fine = done.status == status::GOOD || done.sense.is_some_and(|s| !s.deferred && matches!(s.key, key::RECOVERED_ERROR | key::NO_SENSE));
+        if !fine {
             return Ok(Some(done));
         }
         let serial = openlto_drive::parse_attributes(&b[..done.transferred]).iter().find(|a| a.id == SERIAL).map(|a| a.text()).unwrap_or_default();
@@ -86,7 +108,8 @@ impl<T: Transport> Guard<T> {
 impl<T: Transport> Transport for Guard<T> {
     fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
         let kind = kind(cdb, &data)?;
-        if cdb[0] == LOAD_UNLOAD {
+        // The second one takes the news of another tape out of the drive, in an answer that nobody looks at here.
+        if matches!(cdb[0], LOAD_UNLOAD | REQUEST_SENSE) {
             self.sure = false;
         }
         if matches!(kind, Kind::Changes) && !self.sure {

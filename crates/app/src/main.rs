@@ -8,7 +8,7 @@ mod setup;
 
 use openlto_service::home::{Home, Trouble};
 use openlto_service::real::Computer;
-use openlto_service::Service;
+use openlto_service::{pictures, Service};
 use serde_json::{json, Value};
 use tauri::Manager as _;
 use std::path::Path;
@@ -42,7 +42,12 @@ fn call(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String>
         if before != wanted {
             at_sign_in(wanted)?;
         }
-        let done = service.call(name, args)?;
+        let done = service.call(name, args).inspect_err(|_| {
+            // The setting stays as it was, so this does too.
+            if before != wanted {
+                let _ = at_sign_in(before);
+            }
+        })?;
         let to_icon = app.clone();
         let _ = app.run_on_main_thread(move || background::icon(&to_icon, wanted));
         return Ok(done);
@@ -116,6 +121,12 @@ fn ask_first(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    if std::env::args().nth(1).is_some_and(|a| a == pictures::ARGUMENT) {
+        return pictures::serve();
+    }
+    if let Ok(me) = std::env::current_exe() {
+        pictures::made_by(me);
+    }
     #[cfg(windows)]
     if let setup::Next::Leave = setup::begin() {
         return;

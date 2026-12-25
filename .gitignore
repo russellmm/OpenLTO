@@ -9,3 +9,4 @@ speed-*.txt
 speed-*.stop
 reference/
 target-lint/
+.secrets/

@@ -4,6 +4,7 @@
 use super::{begin, counted, files, need_a_look, only_ours, Ending, Need, Now, Reporter, Running};
 use crate::health::Whole;
 use crate::library::{Amounts, KnownTape, Library};
+use crate::notes::Notes;
 use crate::real::AnyDrive;
 use crate::{disk, say, Answer};
 use openlto_drive::tape::Writer;
@@ -23,32 +24,47 @@ const BEGINS: &str = "OpenLTO copy ";
 const ENDS: &str = ".tmp";
 
 /// Written down as long as there may be a temporary file, which can be as large as a tape.
-struct Noted(PathBuf);
+struct Noted(Notes);
 
 impl Noted {
     fn new(library: &Library, at: &Path) -> Noted {
-        let note = library.own_folder().join("copying.txt");
-        let _ = std::fs::write(&note, at.display().to_string());
+        let note = Notes::new(library.own_folder(), "copying");
+        note.write(&[at.display().to_string()]);
         Noted(note)
     }
 }
 
 impl Drop for Noted {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        // If the file is still there, because it couldn't be deleted, the next start tries again.
+        if self.0.read().first().is_none_or(|at| !Path::new(at).exists()) {
+            self.0.write(&[]);
+        }
     }
 }
 
 /// Removes a temporary file that a crash left behind, and nothing that isn't called like one.
 pub fn clean_up(own: &Path) {
-    let note = own.join("copying.txt");
-    let Ok(at) = std::fs::read_to_string(&note) else { return };
+    let note = Notes::new(own, "copying");
+    if let Some(at) = note.read().first() {
+        if is_settled(at) {
+            note.write(&[]);
+        }
+    }
+    // Before 1.0.8, it was always in this file. Whoever changes that can only have files deleted that are called like this.
+    if let Some((old, at)) = note.file().and_then(|f| Some((f, std::fs::read_to_string(f).ok()?))) {
+        if is_settled(&at) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+}
+
+/// Deletes the file, and says whether there's nothing left to do about it.
+fn is_settled(at: &str) -> bool {
     let at = Path::new(at.trim());
     let ours = at.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(BEGINS)?.strip_suffix(ENDS)).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     // Its drive may only be missing right now.
-    if !ours || std::fs::remove_file(at).is_ok() || at.parent().is_some_and(Path::is_dir) && !at.exists() {
-        let _ = std::fs::remove_file(&note);
-    }
+    !ours || std::fs::remove_file(at).is_ok() || at.parent().is_some_and(Path::is_dir) && !at.exists()
 }
 
 pub struct Wish {
@@ -92,6 +108,7 @@ fn room(wish: &Wish, needs: u64, largest: u64) -> Answer<u64> {
 }
 
 pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answer<()> {
+    let alone = running.alone()?;
     let (from, to) = (library.tape(&wish.from)?, library.tape(&wish.to)?);
     if from.serial == to.serial {
         return Err("Choose two different tapes.".into());
@@ -115,7 +132,7 @@ pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answ
     room(&wish, from.used.bytes, 0)?;
     library.at_hand(&from.serial)?;
     let first = Now { kind: "copy".into(), name: from.name.clone(), tape_name: from.name.clone(), step: "getting-ready".into(), all: from.used, ..Now::default() };
-    begin(running, library, first, to.serial.clone(), move |library, watch| {
+    begin(alone, running, library, first, to.serial.clone(), move |library, watch| {
         // The history is about the tape that was written.
         watch.record.tape_name = to.name.clone();
         copy(library, watch, &wish, &from, &to)

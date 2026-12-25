@@ -13,7 +13,7 @@ pub fn stamp() -> String {
 pub fn local(t: Time) -> [u32; 6] {
     use windows_sys::Win32::{Foundation::FILETIME, System::Time::*};
     // Windows counts in tenths of a microsecond, from 1601.
-    let ticks = (t.seconds + 11_644_473_600).max(0) as u64 * 10_000_000;
+    let ticks = (t.seconds.saturating_add(11_644_473_600).max(0) as u64).saturating_mul(10_000_000);
     let ticks = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let (mut utc, mut t) = unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
     unsafe {

@@ -238,3 +238,77 @@ fn the_speed_check_keeps_what_was_on_the_tape() {
     d.read(&mut b).unwrap();
     assert_eq!(&b, b"keep");
 }
+
+/// Somebody changes the tape in the middle, and a question hears about it first.
+#[test]
+fn nothing_meant_for_one_tape_is_done_to_another() {
+    let shelf = Shelf::new("other");
+    let (s, mut d) = drive(shelf.tape(SERIAL));
+    let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+    drop(s.0.borrow_mut().take());
+    s.0.borrow_mut().insert(shelf.tape("VT000002")).unwrap();
+    w.drive().change_counter().unwrap();
+    assert!(matches!(w.set_chip(0, &[Attribute::ascii(0x0801, "WRONG", 32)]), Err(Error::TapeChanged)));
+    assert!(matches!(w.append_to(0), Err(Error::TapeChanged)));
+    assert!(matches!(w.overwrite_from(0, 0), Err(Error::TapeChanged)));
+    assert!(matches!(w.write(b"X"), Err(Error::TapeChanged)));
+    assert!(!w.drive().attributes(0).unwrap().iter().any(|a| a.id == 0x0801 && !a.value.is_empty()));
+}
+
+/// Moves no more than this at once, and says so.
+struct Narrow(Shared, usize);
+impl Transport for Narrow {
+    fn max_transfer(&self) -> Option<usize> {
+        Some(self.1)
+    }
+    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        let len = match &data {
+            Data::In(b) => b.len(),
+            Data::Out(b) => b.len(),
+            Data::None => 0,
+        };
+        assert!(len <= self.1, "{len} bytes at once");
+        self.0.execute(cdb, data, timeout)
+    }
+}
+
+#[test]
+fn an_adapter_with_a_low_limit() {
+    let shelf = Shelf::new("narrow");
+    let (s, _) = drive(shelf.tape(SERIAL));
+    let options = Options { serial: SERIAL.into(), bytes: 20_000_000 };
+    trial::run(&mut Drive::new(Narrow(s.clone(), 512 * 1024)), &options, &mut |_| {}, &mut |_, _| {}, &|| false).unwrap();
+    openlto_drive::speed::run(&mut Drive::new(Narrow(s.clone(), 512 * 1024)), SERIAL, Duration::from_millis(30), &mut |_| {}, &|| false).unwrap();
+    let end = |d: &mut Drive<Narrow>| {
+        d.locate(1, 0).unwrap();
+        d.to_end_of_data().unwrap();
+        d.position().unwrap().block
+    };
+    let mut d = Drive::new(Narrow(s, 256 * 1024));
+    let before = end(&mut d);
+    let e = trial::run(&mut d, &options, &mut |_| {}, &mut |_, _| {}, &|| false).unwrap_err();
+    assert!(e.to_string().contains("Nothing was changed"), "{e}");
+    assert!(before > 0 && end(&mut d) == before);
+}
+
+/// Says that it went well, and took only half.
+struct Half(Shared);
+impl Transport for Half {
+    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        let c = self.0.execute(cdb, data, timeout)?;
+        Ok(if cdb[0] == opcode::WRITE_6 { Completion { transferred: c.transferred / 2, ..c } } else { c })
+    }
+}
+
+#[test]
+fn half_a_block_is_not_a_block() {
+    let shelf = Shelf::new("half");
+    let (s, _) = drive(shelf.tape(SERIAL));
+    let mut d = Drive::new(Half(s));
+    let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+    w.append_to(0).unwrap();
+    assert!(matches!(w.write(b"whole"), Err(Error::BadReply(_))));
+    // Where the tape is now isn't known, so writing on takes finding the end again.
+    assert!(w.write(b"next").is_err());
+    w.append_to(0).unwrap();
+}

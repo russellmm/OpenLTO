@@ -29,12 +29,12 @@ function folderTag(sums) {
   return sums[0].files === total ? tag('good', 'Safe to delete') : sums[0].files ? tag('warn', `${number(sums[0].files)} of ${count(total)} safe`) : tag(sums[4].files === total ? 'bad' : 'warn', sums[4].files === total ? 'Not backed up' : 'Not safe yet');
 }
 function spacePage() {
-  const s = space, back = html`<button data-go="tools">Back to Tools</button>`, chooser = html`<section class="card"><div class="row" style="flex-wrap:nowrap"><input type="text" id="spacefolder" value="${spaceFolder}" placeholder="D:\\Photos" aria-label="Folder to check" spellcheck="false">${window.__TAURI__ ? html`<button style="flex:none" data-spacechoose>Choose…</button>` : ''}<button class="go" style="flex:none" data-spacego ${s?.busy || !spaceFolder.trim() ? raw('disabled') : ''}>${s && !s.busy && !s.error ? 'Check again' : 'Check this folder'}</button></div></section>`;
+  const s = space, back = html`<button data-go="tools">Back to Tools</button>`, chooser = html`<section class="card"><div class="row" style="flex-wrap:nowrap"><input type="text" id="spacefolder" value="${spaceFolder}" placeholder="${data.windows ? 'D:\\Photos' : '/home/me/photos'}" aria-label="Folder to check" spellcheck="false">${window.__TAURI__ ? html`<button style="flex:none" data-spacechoose>Choose…</button>` : ''}<button class="go" style="flex:none" data-spacego ${s?.busy || !spaceFolder.trim() ? raw('disabled') : ''}>${s && !s.busy && !s.error ? 'Check again' : 'Check this folder'}</button></div></section>`;
   const top = head('Free up disk space', 'See which files are verified on two tapes. OpenLTO doesn’t delete anything itself.', back);
   if (!s || s.id === 0) return page([top, chooser]);
   if (s.busy) return page([top, chooser, html`<section class="card"><p>Checking… ${count(s.seen || 0)} so far</p><div class="bar busy" style="margin-top:10px" role="progressbar" aria-label="Checking"><i></i></div></section>`]);
   if (s.error) return page([top, chooser, note('bad', s.error)]);
-  const all = sumOf(s.all), sep = s.folder.includes('\\') ? '\\' : '/', parts = s.below ? s.below.split(sep) : [], here = sumOf(s.here);
+  const all = sumOf(s.all), sep = slash(), parts = s.below ? s.below.split(sep) : [], here = sumOf(s.here);
   if (!all.files) return page([top, chooser, html`<section class="card"><p class="soft">There are no files in this folder.</p></section>`]);
   return page([top, chooser, html`<div class="two"><section class="card">
       <div class="crumbs"><button class="link" data-below="">${s.folder}</button>${parts.map((p, i) => html`${icon('right')}<button class="link" data-below="${parts.slice(0, i + 1).join(sep)}">${p}</button>`)}<span class="soft push">${total(here.files, here.bytes)}</span></div>

@@ -2,7 +2,7 @@
 
 use crate::{paths, Problem};
 use openlto_ltfs::{name, Time};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -146,21 +146,29 @@ impl Plan {
         if self.items.iter().all(|i| i.to.last().is_none_or(|n| name::tidy(n) == *n)) {
             return;
         }
-        let mut taken: HashSet<Vec<String>> = HashSet::new();
+        // What has each name, and whether that's a folder. Two folders become one, with everything that's in either.
+        let mut taken: HashMap<Vec<String>, bool> = HashMap::new();
+        // Folders that got a number, by what they're called on disk.
+        let mut moved: HashMap<Vec<String>, Vec<String>> = HashMap::new();
         for i in &mut self.items {
-            i.to.iter_mut().for_each(|n| *n = name::tidy(n));
-            if !i.dir {
-                let own = i.to.pop().unwrap_or_default();
-                let mut place = [&i.to[..], std::slice::from_ref(&own)].concat();
-                for n in 2.. {
-                    if !taken.contains(&place) {
-                        break;
-                    }
-                    place[i.to.len()] = paths::numbered(&own, n);
+            let tidy = |names: &[String]| -> Vec<String> { names.iter().map(|n| name::tidy(n)).collect() };
+            let Some((own, above)) = i.to.split_last() else { continue };
+            let (own, above) = (name::tidy(own), moved.get(above).cloned().unwrap_or_else(|| tidy(above)));
+            let mut place = [&above[..], std::slice::from_ref(&own)].concat();
+            for n in 2.. {
+                if taken.get(&place).is_none_or(|folder| *folder && i.dir) {
+                    break;
                 }
-                i.to = place;
+                place[above.len()] = paths::numbered(&own, n);
             }
-            taken.insert(i.to.clone());
+            if i.dir && place != tidy(&i.to) {
+                if place[above.len()] != own {
+                    self.problems.push(Problem { path: paths::plain(&i.from), what: format!("On tape, this folder has the same name as a file next to it, so it was saved as \"{}\"", place[above.len()]) });
+                }
+                moved.insert(i.to.clone(), place.clone());
+            }
+            taken.insert(place.clone(), i.dir);
+            i.to = place;
         }
     }
 }

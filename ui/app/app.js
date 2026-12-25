@@ -31,10 +31,9 @@ let asking = null;
 /** `again` is for right after something ended: an answer that was already on its way may be from before that. */
 async function look(again) {
   if (!data || asking && !again) return;
+  while (asking) await asking;
+  asking = call('drive').then(d => { data.drive = d; draw(); }, e => console.error(e)).then(() => { asking = null; });
   await asking;
-  asking = call('drive').then(d => { data.drive = d; draw(); }, e => console.error(e));
-  await asking;
-  asking = null;
   await plans();
 }
 /** Which backups start by themselves soon. One that has just started shows up this way, too. */
@@ -137,29 +136,35 @@ async function browse() {
   try { backups = await call('backups'); opening = false; taken = await call('picked_files'); if (!view.group && backups.length) view.group = view.by === 'tape' ? backups[0].tape_name : backups[0].job; draw(); } catch (e) { fail(e); }
 }
 /** Opens a folder on a tape. Folders that only hold one other folder are passed through. */
+let going = 0;
 async function openPlace(tape, path) {
+  const mine = ++going;
   try {
     const run = backups.find(b => b.tape === tape && within2(path, b.path)), names = new Map(shown?.tape === tape ? shown.trail.map(c => [c.path, c.name]) : []);
     let c = await call('contents', { tape, path });
     if (run && path === run.path) while (c.entries.length === 1 && !c.entries[0].file) { path = c.entries[0].path; names.set(path, c.entries[0].name); c = await call('contents', { tape, path }); }
+    // Somebody clicked another one in the meantime.
+    if (mine !== going) return;
     shown?.entries.forEach(e => names.set(e.path, e.name));
     const parts = path.split('/'), from = run ? run.path.split('/').length : 1, trail = [];
     for (let n = from; n <= parts.length; n++) { const p = parts.slice(0, n).join('/'); trail.push({ path: p, name: n === from && run ? run.job : names.get(p) || (n === from + 1 && /^[A-Z]$/.test(parts[n - 1]) ? parts[n - 1] + ':' : parts[n - 1]) }); }
     shown = { tape, path, trail, ...c }; view.query = ''; $('#query') && ($('#query').value = '');
     draw();
-  } catch (e) { fail(e); }
+  } catch (e) { if (mine === going) fail(e); }
 }
 let typing;
 function later(work) { clearTimeout(typing); typing = setTimeout(work, 250); }
-const search = () => later(async () => { const q = view.query; if (!q.trim()) return; const r = await call('search', { text: q }); if (q === view.query) { found = r; draw(); } });
-const find = () => later(async () => { const q = view.find; if (!q.trim()) return; const r = await call('find', { text: q }); if (q === view.find) { hits = r; draw(); } });
+/** Finds nothing if it doesn't work, and says why. */
+const looked_ = (name, text) => call(name, { text }).catch(e => { fail(e); return { hits: [], count: 0 }; });
+const search = () => later(async () => { const q = view.query; if (!q.trim()) return; const r = await looked_('search', q); if (q === view.query) { found = r; draw(); } });
+const find = () => later(async () => { const q = view.find; if (!q.trim()) return; const r = await looked_('find', q); if (q === view.find) { hits = r; draw(); } });
 
 /* ---------- clicks ---------- */
 const CLICKS = {
   ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS,
   go: v => { if (v === 'backup' && !folders.has('')) open(''); go(v); }, ask: v => ASK[v](), close: () => $('#dialog').close(), stop: async () => { $('#dialog').close(); await call('stop'); if (data.job) { data.job.stopping = true; draw(); } },
   new: () => { plan = { ...fresh(), check: data.settings.check }; view.step = 0; view.part = 'folders'; view.find = ''; recount(); open(''); go('backup'); },
-  part: v => { view.part = v; draw(); }, step: v => { view.step = +v; draw(); }, open: v => { opened.has(v) ? (opened.delete(v), draw()) : (opened.add(v), open(v)); },
+  part: v => { view.part = v; draw(); }, step: v => { view.step = +v; draw(); }, retry: v => open(v), open: v => { opened.has(v) ? (opened.delete(v), draw()) : (opened.add(v), open(v)); },
   unrule: (v, d) => { v === 'types' ? plan.types.delete(d.value) : plan.names.splice(plan.names.indexOf(d.value), 1); recount(); },
   start: () => start('backup', { ...planned(), fresh: plan.again }).then(ok => { if (ok) { plan.saved = true; plan.again = false; view.step = 0; } }),
   savejob: async () => { try { await call('save_backup', planned()); plan.saved = true; await refresh(); await plans(); go('overview'); } catch (e) { fail(e); } },
@@ -177,7 +182,7 @@ const CLICKS = {
   browse: v => { view.by = 'tape'; view.group = data.tapes.find(t => t.serial === v).name; shown = null; view.query = ''; go('restore'); },
   by: v => { view.by = v; view.group = backups.length ? v === 'tape' ? backups[0].tape_name : backups[0].job : ''; draw(); }, group: v => { view.group = view.group === v ? '' : v; draw(); },
   place: (v, d) => openPlace(d.on, v), drop: v => { basketOf.delete(v); draw(); },
-  choose: async () => { const f = await call('choose_folder'); if (f) { view.folder = f; $('#folder').value = f; draw(); } },
+  choose: async () => { const f = await call('choose_folder'); if (f) { view.folder = f; const at = $('#folder'); if (at) at.value = f; draw(); } },
   restore: () => start('restore', { picks: [...basketOf.values()].map(p => ({ tape: p.tape, path: p.path })), files: taken.files > 0, to: view.to === 'folder' ? view.folder.trim() : null, existing: view.existing }).then(ok => { if (ok) { basketOf.clear(); taken = nothing(); } }),
   untakeall: () => take({ on: false, wish: { below: true } }), widths: () => set({ columns: {} }),
   problems: async v => { try { const r = data.activity.find(r => r.id === +v), l = await call('problems', { id: +v }); list(r.name, r.problem_count > l.length ? `The first ${number(l.length)} of ${count(r.problem_count, 'file')} that had a problem.` : `${count(r.problem_count)} had a problem.${r.text === 'Stopped early' || r.result === 'bad' ? '' : ' Everything else went fine.'}`, ['File', 'What happened'], troubles(l)); } catch (e) { fail(e); } },
@@ -198,7 +203,11 @@ document.addEventListener('input', async e => {
     if (!t.checked) basketOf.delete(keyOf(d.on, d.get));
     else restoreToo(d.on, from);
     draw();
-  } else if (t.name === 'copyway') $$('[data-way]').forEach(e => { e.hidden = e.dataset.way !== t.value; });
+  } else if (t.name === 'copyway') {
+    $$('[data-way]').forEach(e => { e.hidden = e.dataset.way !== t.value; });
+    // What can't be seen isn't checked either: an impossible number there would keep the copy from starting.
+    $('#copymemory').disabled = t.value !== 'memory';
+  }
   else if (t.name === 'target') { plan.tape = t.value; if (!seconds().some(x => x.serial === plan.second)) plan.second = ''; compare(); } else if (t.id === 'typed') $('#erase').disabled = t.value !== d.must;
   else if (INPUTS[t.id]) INPUTS[t.id](t);
 });
@@ -261,5 +270,8 @@ document.addEventListener('submit', async e => {
 });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
 // Something that can't be stopped keeps its message up.
+// Nothing of a dialog stays behind, such as a key. Its "close" event would only come with the next picture of the window,
+// and never if that's hidden.
+new MutationObserver(([{ target }]) => { if (!target.open) { target.innerHTML = ''; listed = null; } }).observe($('#dialog'), { attributeFilter: ['open'] });
 $('#dialog').addEventListener('cancel', e => { if ('stay' in e.target.dataset) e.preventDefault(); });
 refresh().then(() => { plan.check = data.settings.check; look(); sayMoved(); }, fail);

@@ -21,7 +21,7 @@ function drawCopy() {
     ${list.length ? html`<label for="copyto"><b>Copy to</b></label><select id="copyto" style="margin:6px 0 14px">${list.map(t => html`<option value="${t.serial}">${t.name}, ${size(t.free)} free</option>`)}</select>
     <b>Where to keep the files in between</b>${from.real ? html`<p class="soft" style="margin:2px 0 0">There’s only one drive, so OpenLTO reads the files first and then writes them to the new tape.</p>` : ''}
     ${option('memory', 'In memory', most < 1 ? 'There isn’t enough free memory right now.' : 'Nothing is written to your disks.')}
-    <div data-way="memory" style="margin:0 0 6px 29px" ${way === 'memory' ? '' : raw('hidden')}><label class="row" style="justify-content:flex-start;gap:8px">Use up to <input type="number" id="copymemory" min="1" max="${most}" step="1" value="${suggested}" style="width:100px"> GB</label><p class="soft" id="copyrounds" style="margin:6px 0"></p>
+    <div data-way="memory" style="margin:0 0 6px 29px" ${way === 'memory' ? '' : raw('hidden')}><label class="row" style="justify-content:flex-start;gap:8px">Use up to <input type="number" id="copymemory" min="1" max="${most}" step="1" value="${suggested}" style="width:100px" ${way === 'memory' ? '' : raw('disabled')}> GB</label><p class="soft" id="copyrounds" style="margin:6px 0"></p>
       <p class="soft hint">OpenLTO suggested ${number(suggested)} GB. Up to ${number(most)} GB of your ${number(Math.round(all / GB))} GB can be used right now. ${from.real ? 'The tape runs at the same speed whatever you choose. With less memory, you switch tapes more often, and each switch adds a few minutes for rewinding, ejecting and finding the right place again. More memory means fewer switches, but leaves less for other programs until the copy is done.' : 'With less memory, it takes more rounds.'}</p></div>
     ${option('disk', 'In a folder on a disk', `Writes ${size(from.used.bytes)} to the disk, and deletes it when the copy is done.`)}
     <div data-way="disk" style="margin:0 0 6px 29px" ${way === 'disk' ? '' : raw('hidden')}><div class="row" style="flex-wrap:nowrap;justify-content:flex-start"><input type="text" id="copyfolder" aria-label="Folder for temporary files" value="${copyFolder || data.temporary || ''}" placeholder="${data.windows ? 'E:\\' : '/mnt/data'}" spellcheck="false">${window.__TAURI__ ? html`<button type="button" style="flex:none" data-copychoose>Choose…</button>` : ''}</div><p class="soft hint">${from.real ? `If the disk has ${size(from.used.bytes + 10e9)} free, you only have to switch tapes once. With less space, it takes several rounds. The disk should handle about 160 MB a second. If it’s slower, the drive has to keep stopping and starting.` : 'Any disk with enough free space will do.'}</p></div>
@@ -44,9 +44,9 @@ async function beginCopy(form) {
 }
 /** What the Overview says while it waits for one of the two tapes. */
 const copyWait = (j, n) => n.role === 'write'
-  ? [`Now put in “${n.name}”`, `The files from “${j.name}” are on your disk now. OpenLTO continues once “${n.name}” is in the drive.`]
+  ? [`Now put in “${n.name}”`, `OpenLTO has read the files from “${j.name}”. It continues once “${n.name}” is in the drive.`]
   : [`Put “${n.name}” back in`, `${n.left.files ? `There ${n.left.files === 1 ? 'is' : 'are'} ${count(n.left.files, 'more file')} to copy from it, ${size(n.left.bytes)}. ` : ''}${n.kept ? `You keep it here: ${n.kept}. ` : ''}OpenLTO continues once it’s in the drive.`];
 const COPY_CLICKS = {
   copytape: copyDialog,
-  copychoose: async () => { const f = await call('choose_folder'); if (f) $('#copyfolder').value = f; },
+  copychoose: async () => { const f = await call('choose_folder'); const at = $('#copyfolder'); if (f && at) at.value = f; },
 };

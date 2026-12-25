@@ -16,6 +16,7 @@
 //! block is filled up, and a filemark follows. So the sizes are enough to work out where each file is.
 
 use crate::backup::{ORIGIN, RESULT, TOP};
+use crate::paths;
 use openlto_drive::tape::Found;
 use openlto_drive::{Drive, State};
 use openlto_ltfs::index::Times;
@@ -96,7 +97,8 @@ fn open<T: Transport>(drive: &mut Drive<T>) -> Result<Option<Volume>> {
         return bad("its blocks have another size than it says");
     }
     let whole = HEAD + head.files * RECORD;
-    let mut list = Vec::with_capacity(whole + head.block);
+    // It says how many files there are, and that could be wrong. So this grows with what's really there.
+    let mut list = Vec::with_capacity(whole.min(64 << 20));
     list.extend_from_slice(&buffer[..n]);
     while list.len() < whole {
         match drive.read(&mut buffer)? {
@@ -131,18 +133,24 @@ fn open<T: Transport>(drive: &mut Drive<T>) -> Result<Option<Volume>> {
         (at, skip, marks) = (at + length.div_ceil(block) + 1, 0, marks + 1);
         let Some((origin, top, names)) = split(&path) else { return bad("a file has no path") };
         let Some((last, folders)) = names.split_last() else { return bad("a file has no name") };
-        let mut dir = folder(&mut everything, &top, there);
+        let mut dir = folder(&mut everything, &harmless(&top), there);
         if dir.xattrs.is_empty() {
             dir.xattrs.push(Xattr { key: ORIGIN.into(), value: origin.into_bytes() });
         }
         for f in folders {
-            dir = folder(dir, f, there);
+            dir = folder(dir, &harmless(f), there);
         }
-        dir.entries.insert(name::tidy(last), Entry::File(file));
+        dir.entries.insert(name::tidy(&harmless(last)), Entry::File(file));
     }
-    let job = if head.job.trim().is_empty() { "Uranium".into() } else { head.job.replace(['/', '\\', ':'], "_") };
+    let job = if head.job.trim().is_empty() { "Uranium".into() } else { paths::windows_name(&head.job) };
     *folder(folder(folder(&mut index.root, TOP, there), &job, there), &run, there) = everything;
     Ok(Some(Volume::from_pieces(index, head.block)))
+}
+
+/// Windows has no names such as `..` or `a/b`, so Uranium didn't write them. On Linux, they'd lead out of the folder somebody
+/// restores to.
+fn harmless(name: &str) -> String {
+    if matches!(name, "." | "..") || name.contains(['/', '\0']) { paths::windows_name(name) } else { name.into() }
 }
 
 /// Uranium doesn't list folders, so they have the date of the backup.
@@ -160,12 +168,37 @@ fn folder<'a>(dir: &'a mut Dir, name: &str, times: Times) -> &'a mut Dir {
 
 /// Splits a Windows path into where it's from, what that's called on OpenLTO's tapes, and the names below that.
 fn split(path: &str) -> Option<(String, String, Vec<&str>)> {
-    if let Some(share) = path.strip_prefix(r"\\") {
-        let mut parts = share.split('\\').filter(|p| !p.is_empty());
-        let (server, share) = (parts.next()?, parts.next()?);
-        return Some((format!(r"\\{server}\{share}\"), format!("{share} on {server}"), parts.collect()));
+    // The long way to write one.
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return share(rest);
+    }
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        return share(rest);
     }
     let (drive, rest) = path.split_once(':')?;
     let letter = drive.chars().next().filter(|c| drive.len() == 1 && c.is_ascii_alphabetic())?.to_ascii_uppercase();
     Some((format!(r"{letter}:\"), letter.to_string(), rest.split('\\').filter(|p| !p.is_empty()).collect()))
+}
+
+fn share(path: &str) -> Option<(String, String, Vec<&str>)> {
+    let mut parts = path.split('\\').filter(|p| !p.is_empty());
+    let (server, share) = (parts.next()?, parts.next()?);
+    Some((format!(r"\\{server}\{share}\"), format!("{share} on {server}"), parts.collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_files_were() {
+        let parts = |p: &str| split(p).map(|(origin, top, names)| (origin, top, names.join("/")));
+        let all = |a: &str, b: &str, c: &str| Some((a.to_string(), b.to_string(), c.to_string()));
+        assert_eq!(parts(r"d:\Mail\a.pst"), all(r"D:\", "D", "Mail/a.pst"));
+        assert_eq!(parts(r"\\?\D:\Mail\a.pst"), all(r"D:\", "D", "Mail/a.pst"));
+        assert_eq!(parts(r"\\nas\media\a"), all(r"\\nas\media\", "media on nas", "a"));
+        assert_eq!(parts(r"\\?\UNC\nas\media\a"), all(r"\\nas\media\", "media on nas", "a"));
+        assert_eq!((parts("a.txt"), parts(r"\\nas")), (None, None));
+    }
 }

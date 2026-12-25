@@ -6,7 +6,7 @@ source "$HOME/.cargo/env" 2>/dev/null || true
 here="$(cd "$(dirname "$0")/.." && pwd)"
 copy="$HOME/openlto-build"
 mkdir -p "$copy"
-rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude '*.vtape' "$here/" "$copy/"
+rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude .secrets --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
 # Lint in its own target folder, so it doesn't wait for the tests' build lock.
 CARGO_TARGET_DIR=target-lint cargo clippy --workspace --all-targets -- -D warnings > lint.log 2>&1 &

@@ -48,6 +48,8 @@ pub struct Volume {
 
 /// On a file of another program: how many filemarks are in front of it on the tape.
 const MARKS: &str = "openlto.filemarks";
+/// Such a program writes pieces of 32 KB. One that's longer than this and than what's left of the file is damaged.
+const LONGEST_PIECE: u64 = 1 << 20;
 /// In front of each piece of such a file: its length, its length on the tape (both 4 bytes, lowest first), and 2 more bytes.
 pub const PIECE_HEADER: usize = 10;
 
@@ -474,7 +476,7 @@ impl<T: Transport> Reader<'_, T> {
                     self.ended = Some(marks);
                     break;
                 }
-                if whole != stored || head[8..] != [0, 0] {
+                if whole != stored || head[8..] != [0, 0] || whole > LONGEST_PIECE.max(file.length.saturating_sub(length)) {
                     let odd = length == 0 && whole <= file.length;
                     let what = if odd { "The program that wrote this tape may have compressed or encrypted it, and OpenLTO can't undo that" } else { "It's damaged: its pieces don't fit together" };
                     return Err(Error::Unreadable(what.into()));

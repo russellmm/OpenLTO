@@ -147,12 +147,20 @@ impl Planner {
         }
         let jobs: Vec<KnownJob> = self.library.jobs().into_iter().filter(|j| j.elsewhere().is_none()).collect();
         s.skipped.retain(|name, _| jobs.iter().any(|j| j.name == *name));
-        let due: Vec<&KnownJob> = jobs.iter().filter(|j| self.is_due(j, now, s.skipped.get(&j.name).copied())).collect();
-        let watched = jobs.iter().any(|j| j.when.on_tape) || due.iter().any(|j| self.library.tape(&j.tape).is_ok_and(|t| t.real));
+        let due = |s: &State| -> Vec<&KnownJob> { jobs.iter().filter(|j| self.is_due(j, now, s.skipped.get(&j.name).copied())).collect() };
+        let watched = jobs.iter().any(|j| j.when.on_tape) || due(&s).iter().any(|j| self.library.tape(&j.tape).is_ok_and(|t| t.real));
         if !watched {
             s.tape = None;
         }
+        // The drive can take a while to answer, and the window mustn't wait for that.
+        drop(s);
         let there = if watched { self.in_drive() } else { None };
+        let mut s = lock(&self.state);
+        if self.running.busy() {
+            s.coming = None;
+            return;
+        }
+        let due = due(&s);
         let before = if watched { s.tape.replace(there.clone()) } else { None };
 
         // Taken out again, so that wasn't meant.

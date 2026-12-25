@@ -5,7 +5,7 @@
 //! this has nothing to say about single files. Nothing here changes what's on the tape.
 
 use crate::Drive;
-use openlto_scsi::{opcode::*, Data, Error, Result, Transport};
+use openlto_scsi::{opcode::*, wipe, Data, Error, Result, Transport};
 use std::time::Duration;
 
 /// The protocol for encrypting tapes, and its pages.
@@ -25,6 +25,12 @@ const WAIT: Duration = Duration::from_secs(20 * 60);
 pub struct Key {
     pub name: String,
     pub secret: [u8; 32],
+}
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        wipe(&mut self.secret);
+    }
 }
 
 /// Without the secret, so that it never gets into a log.
@@ -109,7 +115,7 @@ impl<T: Transport> Drive<T> {
         page[4] = 1 << 5;
         page[8] = ALGORITHM;
         if let Some(k) = key {
-            if k.name.is_empty() || k.name.len() > LONGEST_NAME || !k.name.is_ascii() {
+            if k.name.is_empty() || k.name.len() > LONGEST_NAME || !k.name.bytes().all(|b| (0x20..0x7F).contains(&b)) {
                 return Err(Error::Unsupported("A key's name has to be 1 to 32 plain letters or digits".into()));
             }
             page[5] = 1 << 2; // cleared when the tape comes out
@@ -128,7 +134,7 @@ impl<T: Transport> Drive<T> {
         let [high, low] = SET.to_be_bytes();
         let done = self.must(&[SECURITY_PROTOCOL_OUT, TAPE_ENCRYPTION, high, low, 0, 0, all[0], all[1], all[2], all[3], 0, 0], Data::Out(&page), Duration::from_secs(60)).map(drop);
         // Nobody else has to find it in memory.
-        page.fill(0);
+        wipe(&mut page);
         done
     }
 

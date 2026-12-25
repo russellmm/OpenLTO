@@ -77,13 +77,23 @@ pub fn on_tape(path: &Path) -> Option<(Vec<String>, String)> {
 /// A name from a tape as this system can store it. Tapes can come from anywhere, and to Windows a name such as `a\..\b`
 /// is a path.
 pub fn safe_name(name: &str) -> String {
-    if !cfg!(windows) {
-        return name.into();
+    match name {
+        "" => "_".into(),
+        _ if cfg!(windows) => windows_name(name),
+        // Lists of files are checked for these, but this is the last place where a name can't lead anywhere else yet.
+        "." | ".." => "_".repeat(name.len()),
+        _ => name.replace(['/', '\0'], "_"),
     }
-    windows_name(name)
 }
 
-pub(crate) fn windows_name(name: &str) -> String {
+/// Whether this is what [`on_tape`] says about a whole drive or share, such as `D:\`. It comes from the tape, and anything
+/// longer could put files in places nobody expects.
+pub(crate) fn is_origin(origin: &str) -> bool {
+    on_tape(Path::new(origin)).is_some_and(|(names, o)| names.len() == 1 && o == origin) && Path::new(origin).is_absolute()
+}
+
+/// A name Windows can store.
+pub fn windows_name(name: &str) -> String {
     let mut s: String = name.chars().map(|c| if c < ' ' || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     if s.ends_with(['.', ' ']) {
         s.pop();
@@ -145,5 +155,22 @@ mod tests {
     fn there_and_back() {
         let (parts, origin) = on_tape(Path::new("/home/me")).unwrap();
         assert_eq!((parts.join("/").as_str(), origin.as_str()), ("root/home/me", "/"));
+    }
+
+    #[test]
+    fn a_name_is_never_a_way_somewhere() {
+        for name in ["..", ".", "", "/etc/passwd", "a/../b", "a\0b"] {
+            let safe = safe_name(name);
+            assert!(!safe.is_empty() && !safe.contains(['/', '\0']) && safe != "." && safe != "..", "{name:?}: {safe:?}");
+            assert_eq!(Path::new("base").join(&safe).parent(), Some(Path::new("base")), "{name:?}");
+        }
+        assert_eq!(safe_name("photo.jpg"), "photo.jpg");
+    }
+
+    #[test]
+    fn where_a_drive_was() {
+        let (good, bad): (&[&str], &[&str]) = if cfg!(windows) { (&[r"D:\", r"\\nas\media\"], &[r"D:\Windows\", r"d:\", "D:", r"\\nas\media\more\", "", r"..\", "/"]) } else { (&["/"], &["/etc/", "/etc", "", "..", r"D:\"]) };
+        assert!(good.iter().all(|o| is_origin(o)));
+        assert_eq!(bad.iter().filter(|o| is_origin(o)).count(), 0);
     }
 }

@@ -12,9 +12,11 @@ pub mod home;
 mod job;
 mod keys;
 mod library;
+mod notes;
 pub mod real;
 mod scan;
 mod previews;
+pub use previews::maker as pictures;
 mod quality;
 mod safe;
 pub mod schedule;
@@ -193,7 +195,10 @@ impl Service {
         if let Some(f) = set("OPENLTO_DATA") {
             return f;
         }
-        let base = if cfg!(windows) { set("LOCALAPPDATA") } else { set("XDG_DATA_HOME").or_else(|| set("HOME").map(|h| h.join(".local/share"))) };
+        #[cfg(windows)]
+        let base = disk::own_folder().or_else(|| set("LOCALAPPDATA"));
+        #[cfg(not(windows))]
+        let base = set("XDG_DATA_HOME").or_else(|| set("HOME").map(|h| h.join(".local/share")));
         base.unwrap_or_else(std::env::temp_dir).join("OpenLTO")
     }
 
@@ -241,7 +246,7 @@ impl Service {
                 if !path.is_absolute() {
                     return Err("Choose where to save it, with the full path.".into());
                 }
-                std::fs::write(&path, sheet.replace('\n', if cfg!(windows) { "\r\n" } else { "\n" })).map_err(|e| format!("The key couldn't be saved there: {e}."))?;
+                disk::write(&path, &sheet.replace('\n', if cfg!(windows) { "\r\n" } else { "\n" }), disk::For::Owner).map_err(|e| format!("The key couldn't be saved there: {e}."))?;
                 Ok(json!(path))
             }
             "confirm_key" => l.real.keys.confirm(&text(&args, "id")?, &text(&args, "typed")?).map(|()| Value::Null),

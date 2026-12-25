@@ -1,7 +1,8 @@
 //! Previews of files whose originals are gone, made while a tape is checked: it reads every file anyway. The tape must not
 //! wait for this, so the pictures are made next to it, and a check only waits if there's more to do than fits in memory.
 
-use super::{encode, picture, Previews, Wanted, SIMPLE};
+use super::maker::{Job, Maker};
+use super::{Previews, Wanted, SIMPLE};
 use crate::lock;
 use openlto_engine::backup::Eyes;
 use std::collections::HashMap;
@@ -61,6 +62,22 @@ struct Line {
     stop: AtomicBool,
 }
 
+impl Line {
+    fn finished(&self, held: usize) {
+        *lock(&self.waiting) -= held;
+        self.done.notify_all();
+    }
+}
+
+/// Gives back the room of a file, however working on it ends.
+struct Holding<'a>(&'a Line, usize);
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        self.0.finished(self.1);
+    }
+}
+
 struct Taking {
     want: Wanted,
     piece: Piece,
@@ -108,30 +125,30 @@ impl FromTape {
             *waiting += held;
         }
         let send = self.send.take().unwrap_or_else(|| self.hire());
-        let _ = send.send((want, piece));
+        if send.send((want, piece)).is_err() {
+            // Nobody is left to do it, so nobody would ever say that it's done.
+            self.line.finished(held);
+        }
         self.send = Some(send);
     }
 }
 
 fn work(previews: &Previews, take: &Mutex<Receiver<(Wanted, Piece)>>, line: &Line) {
-    let _ready = picture::Ready::new();
+    let mut maker = Maker::new();
     loop {
         let next = lock(take).recv();
         let Ok((want, piece)) = next else { return };
-        let (held, piece) = (piece.held(), Arc::new(piece));
-        if !line.stop.load(Ordering::SeqCst) {
-            // A file can be anything, and one that upsets a decoder must not end the check.
-            let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| picture::from_piece(&piece))).unwrap_or(None);
-            let whole = piece.whole();
-            let jpg = made.filter(|p| whole || !flat(p)).and_then(|p| encode(&p));
-            // That there can't be one is only sure with all of it.
-            if jpg.is_some() || whole && sure(&piece.kind) {
-                let _ = previews.keep(&want, jpg.as_deref());
-            }
+        // Dropped last, once the memory is really free.
+        let (_holding, piece) = (Holding(line, piece.held()), Arc::new(piece));
+        if line.stop.load(Ordering::SeqCst) {
+            continue;
         }
-        drop(piece);
-        *lock(&line.waiting) -= held;
-        line.done.notify_all();
+        let whole = piece.whole();
+        let Some(made) = maker.make(&Job::Piece(piece.clone())) else { continue };
+        // That there can't be one is only sure with all of it.
+        if made.is_some() || whole && sure(&piece.kind) {
+            let _ = previews.keep(&want, made.as_deref());
+        }
     }
 }
 
@@ -140,11 +157,11 @@ pub fn sure(kind: &str) -> bool {
     cfg!(windows) || SIMPLE.contains(&kind)
 }
 
-fn flat(p: &image::RgbImage) -> bool {
+pub(super) fn flat(p: &image::RgbImage) -> bool {
     // Each color for itself, since a picture that's all green shows nothing either.
     (0..3).all(|c| {
         let (low, high) = p.pixels().fold((255, 0), |(l, h), p| (p[c].min(l), p[c].max(h)));
-        high - low < FLAT
+        u8::saturating_sub(high, low) < FLAT
     })
 }
 
@@ -213,5 +230,16 @@ mod tests {
         assert_eq!(read(0, 20), [&[1; 5][..], &[0; 11], &[2; 4]].concat());
         assert_eq!((read(3, 4), read(8, 3), read(15, 5)), (vec![1, 1, 0, 0], vec![0; 3], vec![0, 2, 2, 2, 2]));
         assert!(!p.whole());
+    }
+
+    #[test]
+    fn room_comes_back_after_a_mistake() {
+        let line = Line { waiting: Mutex::new(10), ..Line::default() };
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _holding = Holding(&line, 7);
+            panic!("on purpose");
+        }));
+        assert!(r.is_err() && *lock(&line.waiting) == 3);
+        assert!(flat(&image::RgbImage::new(0, 0)) && super::super::carefully(|| -> Option<()> { panic!("on purpose") }).is_none());
     }
 }

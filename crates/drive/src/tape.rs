@@ -25,6 +25,8 @@ mod wait {
 
 /// Good for general use, and what LTFS recommends.
 pub const BLOCK_SIZE: usize = 512 * 1024;
+/// Said before anything is erased, if the adapter can't move a block of that size.
+pub const TOO_SMALL: &str = "The adapter that connects the tape drive can't move 512 KB at once, and OpenLTO needs that. Nothing was changed on the tape";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
@@ -207,24 +209,32 @@ impl<'a, T: Transport> Writer<'a, T> {
         self.drive.must(&[PREVENT_ALLOW_REMOVAL, 0, 0, 0, locked as u8, 0], Data::None, wait::SETTING).map(drop)
     }
 
+    /// A question asked in between may have been the first to hear about a new tape, and nothing meant for the old one may
+    /// be done to it.
+    fn same_tape(&self) -> Result<()> {
+        if self.drive.changed { Err(Error::TapeChanged) } else { Ok(()) }
+    }
+
     fn written(&mut self, cdb: &[u8], data: Data<'_>) -> Result<Room> {
-        // A question asked in between may have been the first to hear about a new tape.
-        if self.drive.changed {
-            return Err(Error::TapeChanged);
-        }
+        self.same_tape()?;
         if !self.drive.may_write_here {
             return Err(Error::Unsupported("OpenLTO stopped itself from writing over data on the tape. This is a bug in OpenLTO".into()));
         }
-        let sense = self.drive.act(cdb, data, wait::WRITE)?.1;
-        // Whatever was behind this is gone. If it failed, the next one looks for the end again.
-        self.drive.at_end = sense.is_none();
-        match sense {
-            None => Ok(Room::Plenty),
+        let len = if let Data::Out(b) = &data { b.len() } else { 0 };
+        // If it fails, nobody knows where the tape is, so more writing takes going there again.
+        (self.drive.may_write_here, self.drive.at_end) = (false, false);
+        let done = self.drive.act(cdb, data, wait::WRITE);
+        let room = match done? {
+            (moved, None) if moved == len => Room::Plenty,
             // A deferred error is about data the drive had already accepted, so it's never harmless.
-            Some(s) if !s.deferred && s.key == key::NO_SENSE && s.end_of_medium => Ok(Room::NearEnd),
-            Some(s) if !s.deferred && s.key == key::RECOVERED_ERROR => Ok(if s.end_of_medium { Room::NearEnd } else { Room::Plenty }),
-            Some(sense) => Err(Error::Check { opcode: cdb[0], sense }),
-        }
+            (_, Some(s)) if !s.deferred && s.key == key::NO_SENSE && s.end_of_medium => Room::NearEnd,
+            (moved, Some(s)) if !s.deferred && s.key == key::RECOVERED_ERROR && moved == len => if s.end_of_medium { Room::NearEnd } else { Room::Plenty },
+            (_, Some(sense)) if sense.deferred || sense.key != key::RECOVERED_ERROR => return Err(Error::Check { opcode: cdb[0], sense }),
+            _ => return Err(Error::BadReply("it didn't take all of a block")),
+        };
+        // Whatever was behind this is gone.
+        (self.drive.may_write_here, self.drive.at_end) = (true, true);
+        Ok(room)
     }
 
     /// Goes to the end of what's on this partition, to add to it.
@@ -251,6 +261,7 @@ impl<'a, T: Transport> Writer<'a, T> {
         if p.partition != partition as u32 {
             return Err(Error::BadReply("it went to the wrong partition"));
         }
+        self.same_tape()?;
         (self.drive.may_write_here, self.drive.at_end) = (true, true);
         Ok(p.block)
     }
@@ -263,6 +274,7 @@ impl<'a, T: Transport> Writer<'a, T> {
         if (p.partition, p.block) != (partition as u32, block) {
             return Err(Error::BadReply("it went to the wrong place"));
         }
+        self.same_tape()?;
         self.drive.may_write_here = true;
         Ok(())
     }
@@ -289,6 +301,7 @@ impl<'a, T: Transport> Writer<'a, T> {
 
     /// Sends back a mode page, with blocks of any size allowed.
     fn set_mode_page(&mut self, mut page: Vec<u8>) -> Result<()> {
+        self.same_tape()?;
         // The top bit is only for the drive's answers.
         page[0] &= 0x7F;
         // Header: buffered writing on, then an 8-byte block descriptor asking for the tape's own density.
@@ -333,6 +346,7 @@ impl<'a, T: Transport> Writer<'a, T> {
 
     /// Changes entries on the cartridge's memory chip. An empty value removes the entry.
     pub fn set_chip(&mut self, partition: u8, entries: &[Attribute]) -> Result<()> {
+        self.same_tape()?;
         let mut entries: Vec<_> = entries.iter().collect();
         // The drive wants them in order.
         entries.sort_by_key(|a| a.id);

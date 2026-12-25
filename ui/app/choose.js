@@ -34,13 +34,15 @@ const wanted = () => ({
 });
 const yearsAgo = n => { const d = new Date(); d.setFullYear(d.getFullYear() - n); return d.toISOString().slice(0, 10); };
 
+/** Looks what's in a folder. What was there the last time stays on the screen until then. */
 async function open(path) {
-  if (!folders.has(path)) {
-    folders.set(path, { entries: [], more: 0, busy: true });
-    draw();
-    try { folders.set(path, await call('folder', path ? { path } : {})); } catch (e) { folders.set(path, { entries: [], more: 0, error: e }); }
-  }
-  draw(); measure();
+  const before = folders.get(path);
+  if (before?.busy) return;
+  if (!before || before.error) folders.set(path, { entries: [], more: 0, busy: true });
+  draw();
+  let now;
+  try { now = await call('folder', path ? { path } : {}); } catch (e) { now = { entries: [], more: 0, error: e }; }
+  folders.set(path, now); draw(); measure();
 }
 
 /* ---------- adding it up ---------- */
@@ -63,7 +65,11 @@ async function scan() {
       if (looked !== s.folders) { looked = s.folders; draw(); }
       await new Promise(r => setTimeout(r, 200));
     }
-  } catch (e) { sum = null; fail(e); }
+  } catch (e) {
+    // Something else is being added up by now.
+    if (mine !== scanning) return;
+    sum = null; fail(e);
+  }
   counting = false; sizes = {};
   await Promise.all([measure(), compare(), shrink('all')]); draw();
 }
@@ -93,11 +99,22 @@ async function measure() {
   if (counting || !sum) return;
   const paths = [];
   for (const [p, f] of folders) if (p === '' || opened.has(p)) for (const e of f.entries) if (!e.file && !(e.path in sizes)) paths.push(e.path);
-  if (paths.length) { Object.assign(sizes, await call('sizes', { paths })); draw(); }
+  if (paths.length) try { Object.assign(sizes, await call('sizes', { paths })); draw(); } catch (e) { console.error(e); }
 }
 
 /* ---------- how it looks ---------- */
-const wild = (pattern, name) => new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'is').test(name);
+/** `*` and `?`, ignoring case. The same as in choose.rs, and as quick for any pattern: only the last star is ever moved. */
+function wild(pattern, name) {
+  const p = [...pattern.toLowerCase()], n = [...name.toLowerCase()];
+  let i = 0, j = 0, star = -1, from = 0;
+  while (j < n.length) {
+    if (p[i] === '*') { star = i++; from = j; }
+    else if (i < p.length && (p[i] === '?' || p[i] === n[j])) { i++; j++; }
+    else if (star >= 0) { i = star + 1; j = ++from; }
+    else return false;
+  }
+  return p.slice(i).every(c => c === '*');
+}
 const filtered = e => !e.file && !e.start && !plan.picks.get(e.path) && plan.names.some(n => wild(n, e.name));
 function row(e, depth, ruled, where) {
   const m = mark(e.path), rule = filtered(e), dim = m === 'off' || ruled || rule, amount = e.file ? size(e.size) : m === 'off' ? '' : sizes[e.path] ? size(sizes[e.path].bytes) : '';
@@ -109,7 +126,7 @@ function rows(path, depth, ruled) {
   const f = folders.get(path), line = text => html`<li style="--d:${depth}" class="soft"><span class="twist"></span><span>${text}</span></li>`;
   if (!f) return '';
   if (f.busy) return line('Opening…');
-  if (f.error) return line(`This folder can’t be opened. ${f.error}`);
+  if (f.error) return line(html`This folder can’t be opened. ${f.error} <button class="link" data-retry="${path}">Try again</button>`);
   if (!f.entries.length) return line('Empty');
   return [f.entries.map(e => [row(e, depth, ruled), opened.has(e.path) && !e.file ? rows(e.path, depth + 1, ruled || filtered(e)) : '']), f.more ? line(`${number(f.more)} more files, too many to show here. They’re included if the folder is checked.`) : ''];
 }

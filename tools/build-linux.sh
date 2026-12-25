@@ -5,10 +5,14 @@
 set -euo pipefail
 source "$HOME/.cargo/env" 2>/dev/null || true
 here="$(cd "$(dirname "$0")/.." && pwd)"
-# Outside the home folder, because Tauri puts the name of the folder in the program.
-copy="/var/tmp/openlto-build"
-mkdir -p "$copy" "$here/dist"
-rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
+# Outside the home folder, because Tauri puts the name of the folder in the program. Everybody can write in /var/tmp, so this
+# makes sure that nobody else made it first.
+copy="/var/tmp/openlto-build-$(id -u)"
+mkdir -p "$here/dist"
+mkdir -m 700 "$copy" 2>/dev/null || true
+if [ -L "$copy" ] || [ ! -d "$copy" ] || [ ! -O "$copy" ]; then echo "$copy belongs to somebody else." >&2; exit 1; fi
+chmod 700 "$copy"
+rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude .secrets --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
 # Folder names from this computer stay out of the programs.
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=home"$'\x1f'"--remap-path-prefix=$copy=openlto"
@@ -21,18 +25,20 @@ trap 'rm -rf "$work"' EXIT
 root="$work/openlto_${version}_amd64"
 install -Dm755 target/release/openlto-window "$root/usr/bin/openlto-window"
 install -Dm755 target/release/openlto "$root/usr/bin/openlto"
-cp -r --no-preserve=mode packaging/linux/usr "$root/"
+# Readable for everybody, whatever this computer's habits are.
+(cd packaging/linux && find usr -type f) | while read -r file; do install -Dm644 "packaging/linux/$file" "$root/$file"; done
 install -Dm644 LICENSE "$root/usr/share/doc/openlto/copyright"
 python3 tools/licenses.py x86_64-unknown-linux-gnu "$root/usr/share/doc/openlto/LICENSES-OF-LIBRARIES.txt"
 install -Dm644 crates/app/icons/icon.png "$root/usr/share/icons/hicolor/256x256/apps/com.openlto.app.png"
 sed -i "s/@VERSION@/$version/;s/@DATE@/$(date +%F)/" "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"
 if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$root/usr/share/applications/com.openlto.app.desktop"; fi
-appstreamcli validate --no-net "$root/usr/share/metainfo/com.openlto.app.metainfo.xml" || true
+if command -v appstreamcli > /dev/null; then appstreamcli validate --no-net "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"; fi
 
 # What the programs need, as the system's own packages. The library for the icon next to the clock is only looked for while
 # OpenLTO runs, so it isn't found this way.
 mkdir -p "$work/debian" && printf 'Source: openlto\n\nPackage: openlto\nArchitecture: amd64\n' > "$work/debian/control"
-needs="$(cd "$work" && dpkg-shlibdeps -O "$root/usr/bin/openlto-window" "$root/usr/bin/openlto" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
+needs="$(cd "$work" && dpkg-shlibdeps -O "$root/usr/bin/openlto-window" "$root/usr/bin/openlto" 2>"$work/needs.log" | sed -n 's/^shlibs:Depends=//p')" || true
+if [ -z "$needs" ]; then echo "It's not clear what the programs need:" >&2; cat "$work/needs.log" >&2; exit 1; fi
 tar -C "$work" -czf "$here/dist/OpenLTO-$version-linux-x86_64.tar.gz" --owner=0 --group=0 --transform "s,^openlto_${version}_amd64,OpenLTO-$version," "openlto_${version}_amd64"
 
 mkdir -p "$root/DEBIAN"
@@ -60,7 +66,16 @@ if [ "$1" = configure ] && command -v udevadm > /dev/null; then
     udevadm trigger --subsystem-match=scsi_generic --action=change || true
 fi
 END
-chmod 755 "$root/DEBIAN/postinst"
+# And not anymore once it's gone.
+cat > "$root/DEBIAN/postrm" <<'END'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && command -v udevadm > /dev/null; then
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=scsi_generic --action=change || true
+fi
+END
+chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/postrm" "$root/DEBIAN"
 fakeroot dpkg-deb --build "$root" "$here/dist/openlto_${version}_amd64.deb" > /dev/null
 echo "needs: $needs"
 ls -la "$here/dist"

@@ -4,14 +4,19 @@ use crate::index::{Dir, Entry, Extent, File, Index, Lock, Place, Times, Xattr};
 use crate::label::{vol1, Label};
 use crate::volume::{hex, State, Volume};
 use crate::{name, Error, Result, Time, VERSION};
-use openlto_drive::tape::{Room, Writer, BLOCK_SIZE};
+use openlto_drive::tape::{Room, Writer, BLOCK_SIZE, TOO_SMALL};
 use openlto_drive::{Attribute, Drive};
 use openlto_scsi::Transport;
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 use std::io::Read;
 
 /// How much of a file may still be written once the drive says the tape is almost full. The rest is for the index.
 const LAST_BLOCKS: u32 = 8;
+/// Left free on the data partition besides what the list of files needs: this much, or a hundredth of a small one.
+const SPARE: u64 = 512 << 20;
+/// Where the first index on a partition begins: right behind the label, which is two blocks with a filemark each.
+const BEHIND_LABEL: u64 = 4;
 
 /// The standard name for a file's checksum (Annex F.3).
 pub const SHA256: &str = "ltfs.hash.sha256sum";
@@ -45,6 +50,9 @@ pub fn format<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str) ->
     if !name::fits_xml(name) || name.chars().count() > name::LONGEST {
         return Err(Error::Refused("A tape's name can have up to 255 characters, and no control characters.".into()));
     }
+    if w.drive().max_transfer().is_some_and(|m| m < BLOCK_SIZE) {
+        return Err(Error::Refused(format!("{TOO_SMALL}.")));
+    }
     let label = Label::new(new_uuid()?, BLOCK_SIZE);
     w.format_for_ltfs()?;
     forget_old_notes(w)?;
@@ -57,8 +65,8 @@ pub fn format<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str) ->
         w.filemarks(1)?;
     }
     let mut v = Volume { foreign: false, index: Index::new(&label.uuid, name), label, state: State::CutOff, last: [None; 2], generations: [0; 2], partitions: [0, 1] };
-    put_index(w, &mut v, 1)?;
-    put_index(w, &mut v, 0)?;
+    put_index(w, &mut v, 1, None)?;
+    put_index(w, &mut v, 0, None)?;
     v.state = State::Clean;
 
     // Nice to have. A tape is complete without them, so a drive that refuses one doesn't spoil the format.
@@ -107,20 +115,44 @@ fn forget_old_notes<T: Transport>(w: &mut Writer<'_, T>) -> Result<()> {
     Ok(())
 }
 
-/// Writes the index after everything on a partition, and notes on the chip where it is.
-fn put_index<T: Transport>(w: &mut Writer<'_, T>, v: &mut Volume, number: u8) -> Result<()> {
+/// The drive has no more tape. It may say so one or a few commands late.
+fn is_end(e: &openlto_scsi::Error) -> bool {
+    matches!(e, openlto_scsi::Error::Check { sense, .. } if sense.key == openlto_scsi::key::VOLUME_OVERFLOW)
+}
+
+fn or_full(e: openlto_scsi::Error) -> Error {
+    if is_end(&e) { Error::Full } else { e.into() }
+}
+
+/// For moving away from the end of the tape: a drive may first have to say what it couldn't write anymore.
+fn after_the_end<R>(mut go: impl FnMut() -> openlto_scsi::Result<R>) -> Result<R> {
+    for _ in 0..3 {
+        match go() {
+            Err(e) if is_end(&e) => {}
+            other => return Ok(other?),
+        }
+    }
+    go().map_err(or_full)
+}
+
+/// Writes the index after everything on a partition, or from a block that's to be written over, and notes on the chip
+/// where it is.
+fn put_index<T: Transport>(w: &mut Writer<'_, T>, v: &mut Volume, number: u8, over: Option<u64>) -> Result<()> {
     let data = v.partitions[1];
     let id = if number == data { v.label.data_partition } else { v.label.index_partition };
-    let end = w.append_past(number, v.last[number as usize].map_or(0, |p| p.block))?;
+    let end = match over {
+        Some(block) => after_the_end(|| w.overwrite_from(number, block)).map(|()| block)?,
+        None => w.append_past(number, v.last[number as usize].map_or(0, |p| p.block))?,
+    };
     // The index starts after the filemark in front of it.
     v.index.location = Place { partition: id, block: end + 1 };
     v.index.previous = v.last[data as usize];
     let text = v.index.to_xml()?;
-    w.filemark_soon()?;
+    w.filemark_soon().map_err(or_full)?;
     for block in text.as_bytes().chunks(v.label.block_size) {
-        w.write(block)?;
+        w.write(block).map_err(or_full)?;
     }
-    w.filemarks(1)?;
+    w.filemarks(1).map_err(or_full)?;
     let blocks = text.len().div_ceil(v.label.block_size) as u64;
     let now = w.drive().position()?;
     if (now.partition, now.block) != (number as u32, end + blocks + 2) {
@@ -137,11 +169,11 @@ fn put_index<T: Transport>(w: &mut Writer<'_, T>, v: &mut Volume, number: u8) ->
 
 /// Section 10.3. The two notes are written together, each with the drive's change counter from right now.
 fn note_indexes<T: Transport>(w: &mut Writer<'_, T>, v: &mut Volume, written: u8) -> Result<()> {
+    v.generations[written as usize] = v.index.generation;
     let counter = w.drive().change_counter()?;
     if counter.len() > 8 || counter.iter().all(|&b| b == 0) || counter.iter().all(|&b| b == 0xFF) {
         return Ok(());
     }
-    v.generations[written as usize] = v.index.generation;
     // The drive gives 4 bytes, but the standard LTFS program ignores a note unless the counter in it has 8.
     let mut long = [0u8; 8];
     long[8 - counter.len()..].copy_from_slice(&counter);
@@ -178,8 +210,38 @@ pub struct Added {
     pub room: Room,
 }
 
+/// About how much room a file or folder takes in the index, rather too much than too little.
+fn weight(name: &str, xattrs: &[Xattr]) -> u64 {
+    1100 + 2 * name.len() as u64 + xattrs.iter().map(|x| 60 + x.key.len() as u64 + x.value.len() as u64 * 4 / 3).sum::<u64>()
+}
+
+/// Takes the files out of a folder that need anything from `block` on. `lost` gets their paths and lengths.
+fn drop_from(dir: &mut Dir, path: &mut Vec<String>, partition: char, block: u64, size: u64, lost: &mut Vec<(Vec<String>, u64)>) {
+    dir.entries.retain(|name, e| {
+        path.push(name.clone());
+        let stays = match e {
+            Entry::Dir(d) => {
+                drop_from(d, path, partition, block, size, lost);
+                true
+            }
+            Entry::File(f) => {
+                let stays = !f.extents.iter().any(|x| x.start.partition == partition && x.start.block + (x.byte_offset + x.bytes).div_ceil(size) > block);
+                if !stays {
+                    lost.push((path.clone(), f.length));
+                }
+                stays
+            }
+        };
+        path.pop();
+        stays
+    });
+}
+
 /// Adds files to a tape. Nothing counts until [`Session::save`] or [`Session::finish`] has written an index: files added
 /// after the last one aren't on the tape as far as anybody can tell.
+///
+/// The index needs room too, so a session stops taking files while there's still enough of it. If the tape ends sooner than
+/// the drive said, the last files make way for the index: see [`Session::take_lost`].
 pub struct Session<'w, 'd, T: Transport> {
     w: &'w mut Writer<'d, T>,
     volume: Volume,
@@ -189,6 +251,24 @@ pub struct Session<'w, 'd, T: Transport> {
     next: Option<u64>,
     changed: bool,
     room: Room,
+    /// The first block that was written since the last index.
+    began: Option<u64>,
+    /// Files from before that which got a newer version since.
+    replaced: BTreeMap<Vec<String>, Entry>,
+    /// The tape ended before everything was on it.
+    over: bool,
+    /// What's left is needed for the index.
+    tight: bool,
+    /// How large the index is, about.
+    listed: u64,
+    /// How much room there still is, going by the drive's last answer and what was written since.
+    left: Option<u64>,
+    /// How much of the data partition stays free besides the index.
+    spare: u64,
+    /// Once there's no more left than this besides the index, the drive is asked again.
+    ask_at: u64,
+    lost: Vec<(Vec<String>, u64)>,
+    if_short: Option<(Vec<String>, Vec<Xattr>)>,
 }
 
 impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
@@ -203,7 +283,15 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         }
         let block = Vec::with_capacity(volume.label.block_size);
         let changed = volume.state == State::CutOff;
-        Ok(Session { w, volume, block, next: None, changed, room: Room::Plenty })
+        let mut listed = 0;
+        volume.index.walk(&mut |path, e| {
+            let xattrs = match e {
+                Entry::Dir(d) => &d.xattrs,
+                Entry::File(f) => &f.xattrs,
+            };
+            listed += weight(path.last().unwrap_or(&""), xattrs);
+        });
+        Ok(Session { w, volume, block, next: None, changed, room: Room::Plenty, began: None, replaced: BTreeMap::new(), over: false, tight: false, listed, left: Some(0), spare: 0, ask_at: u64::MAX, lost: vec![], if_short: None })
     }
 
     pub fn volume(&self) -> &Volume {
@@ -217,6 +305,7 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         }
         let dir: &mut Dir = self.volume.index.dir_at(path, from.times)?;
         (dir.read_only, dir.xattrs) = (from.read_only, from.xattrs.clone());
+        self.listed += weight(path.last().unwrap_or(&""), &from.xattrs);
         self.changed = true;
         Ok(())
     }
@@ -234,6 +323,7 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         // Anything wrong with the folders should come out before the data is written.
         self.volume.index.dir_at(folders, Times::all(Time::now()))?;
         self.changed = true;
+        self.ask_for_room()?;
         if self.room == Room::NearEnd {
             return Err(Error::Full);
         }
@@ -266,6 +356,9 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
             bytes += n as u64;
             if self.block.len() == self.volume.label.block_size {
                 self.flush()?;
+                if self.tight {
+                    return Err(Error::Full);
+                }
                 if self.room == Room::NearEnd {
                     last_blocks -= 1;
                     if last_blocks == 0 {
@@ -281,10 +374,15 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         let place = Place { partition: self.volume.label.data_partition, block: start.0 };
         // An empty file has no pieces.
         let extents = (bytes > 0).then_some(Extent { start: place, byte_offset: start.1, bytes, file_offset: 0 }).into_iter().collect();
+        self.listed += weight(&key, &xattrs);
         let file = File { id, length: bytes, times: from.times, read_only: from.read_only, xattrs, extents, ..File::default() };
         let dir = self.volume.index.dir_at(folders, from.times)?;
-        dir.entries.insert(key, Entry::File(file));
+        let before = dir.entries.insert(key.clone(), Entry::File(file));
         (dir.times.modified, dir.times.changed) = (Time::now(), Time::now());
+        if let Some(e) = before {
+            // Only the oldest one matters: that's the one the last index has.
+            self.replaced.entry(folders.iter().map(|n| name::tidy(n)).chain([key]).collect()).or_insert(e);
+        }
         Ok(Added { bytes, sha256, room: self.room })
     }
 
@@ -329,6 +427,7 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         if self.next.is_none() {
             let data = self.volume.partitions[1];
             self.next = Some(self.w.append_past(data, self.volume.last[data as usize].map_or(0, |p| p.block))?);
+            self.began = self.began.or(self.next);
         }
         Ok(())
     }
@@ -338,14 +437,55 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         if self.block.is_empty() {
             return Ok(());
         }
+        if self.over {
+            return Err(Error::Full);
+        }
         match self.w.write(&self.block) {
             Ok(Room::NearEnd) => self.room = Room::NearEnd,
             Ok(Room::Plenty) => {}
-            Err(openlto_scsi::Error::Check { sense, .. }) if sense.key == openlto_scsi::key::VOLUME_OVERFLOW => return Err(Error::Full),
-            Err(e) => return Err(e.into()),
+            Err(e) => {
+                self.over = is_end(&e);
+                return Err(or_full(e));
+            }
         }
+        self.left = self.left.map(|n| n.saturating_sub(self.block.len() as u64));
         self.block.clear();
         self.next = self.next.map(|n| n + 1);
+        self.ask_for_room()
+    }
+
+    /// Asks the drive how much room is left, and whether that's more than the index needs. On a tape with a lot of room,
+    /// it's a long time until the next question: always when half of what there was is used up.
+    fn ask_for_room(&mut self) -> Result<()> {
+        let free = |s: &Self| s.left.map(|left| left.saturating_sub(s.listed + s.spare));
+        if self.tight || free(self).is_none_or(|n| n > self.ask_at) {
+            return Ok(());
+        }
+        let data = self.volume.partitions[1] as u16;
+        let page = match self.w.drive().log(0x31) {
+            Ok(p) => p,
+            // About a block it had already taken.
+            Err(e @ openlto_scsi::Error::Check { sense, .. }) if sense.deferred => {
+                self.over = is_end(&e);
+                return Err(or_full(e));
+            }
+            // It doesn't say. There's still its warning near the end.
+            Err(openlto_scsi::Error::Check { .. } | openlto_scsi::Error::Status { .. } | openlto_scsi::Error::BadReply(_)) => {
+                self.left = None;
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let (Some(left), Some(all)) = (page.number(data + 1), page.number(data + 3)) else {
+            self.left = None;
+            return Ok(());
+        };
+        (self.left, self.spare) = (Some(left << 20), ((all << 20) / 100).min(SPARE));
+        let free = free(self).unwrap_or_default();
+        if free == 0 {
+            (self.tight, self.room) = (true, Room::NearEnd);
+        }
+        self.ask_at = free / 2;
         Ok(())
     }
 
@@ -354,23 +494,87 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         if !self.changed {
             return Ok(());
         }
-        if !self.block.is_empty() {
+        if !self.block.is_empty() && !self.over {
             self.settle()?;
-            self.flush()?;
+            match self.flush() {
+                Err(Error::Full) if self.over => {}
+                other => other?,
+            }
         }
-        if let Some(expected) = self.next.take() {
+        let data = self.volume.partitions[1];
+        if self.over {
+            // Counting blocks says nothing now: the drive may have taken some that didn't fit anymore.
+            let began = self.began.unwrap_or_default();
+            let end = after_the_end(|| self.w.append_past(data, began))?;
+            if end < began {
+                return Err(Error::Drive(openlto_scsi::Error::BadReply("some of what was on the tape is gone")));
+            }
+            self.block.clear();
+            self.give_up(end.min(self.next.unwrap_or(end)))?;
+            self.next = Some(end);
+        } else if let Some(expected) = self.next {
             // Every file's place was worked out by counting blocks. Check that against the drive before relying on it.
             let p = self.w.drive().position()?;
-            if (p.partition, p.block) != (self.volume.partitions[1] as u32, expected) {
+            if (p.partition, p.block) != (data as u32, expected) {
                 return Err(Error::Drive(openlto_scsi::Error::BadReply("the tape isn't where it should be after writing")));
             }
         }
+        let end = self.next.take();
         self.volume.index.generation += 1;
         (self.volume.index.updated, self.volume.index.creator, self.volume.index.version) = (Time::now(), crate::creator(), VERSION.into());
-        let [_, data] = self.volume.partitions;
-        put_index(self.w, &mut self.volume, data)?;
+        match put_index(self.w, &mut self.volume, data, None) {
+            Err(Error::Full) => self.make_way(data, end)?,
+            other => other?,
+        }
         (self.volume.state, self.changed) = (State::Behind, false);
+        (self.began, self.over, self.ask_at) = (None, false, u64::MAX);
+        self.replaced.clear();
         Ok(())
+    }
+
+    /// The index doesn't fit anymore, so it's written over the last files, as many as it takes. How much tape a block needs
+    /// depends on how well the drive could compress it, so if it still doesn't fit, more of them go.
+    fn make_way(&mut self, data: u8, end: Option<u64>) -> Result<()> {
+        let (Some(began), Some(mut from)) = (self.began, end) else { return Err(Error::Full) };
+        let mut blocks = 2 * (self.volume.index.to_xml()?.len().div_ceil(self.volume.label.block_size) as u64) + LAST_BLOCKS as u64;
+        while from > began {
+            from = from.saturating_sub(blocks).max(began);
+            blocks *= 2;
+            self.give_up(from)?;
+            match put_index(self.w, &mut self.volume, data, Some(from)) {
+                Err(Error::Full) => {}
+                other => return other,
+            }
+        }
+        Err(Error::Full)
+    }
+
+    /// Takes everything off the list that needs a block from here on. What a file replaced comes back.
+    fn give_up(&mut self, from: u64) -> Result<()> {
+        self.room = Room::NearEnd;
+        let first = self.lost.len();
+        drop_from(&mut self.volume.index.root, &mut vec![], self.volume.label.data_partition, from, self.volume.label.block_size as u64, &mut self.lost);
+        for (path, _) in &self.lost[first..] {
+            if let (Some(e), Some((name, folders))) = (self.replaced.remove(path), path.split_last()) {
+                let folders: Vec<&str> = folders.iter().map(String::as_str).collect();
+                self.volume.index.dir_at(&folders, Times::default())?.entries.insert(name.clone(), e);
+            }
+        }
+        if let Some((path, xattrs)) = self.if_short.take_if(|_| !self.lost.is_empty()) {
+            self.describe(&path.iter().map(String::as_str).collect::<Vec<_>>(), xattrs)?;
+        }
+        Ok(())
+    }
+
+    /// Files that were added and then had to make way for the index, or never reached the tape because it ended: their paths
+    /// and lengths. They aren't on the tape. After a save, somebody has to ask for them, or [`Session::finish`] fails.
+    pub fn take_lost(&mut self) -> Vec<(Vec<String>, u64)> {
+        std::mem::take(&mut self.lost)
+    }
+
+    /// Gives a folder these extra attributes if the next save has to leave out files.
+    pub fn if_short(&mut self, path: &[&str], xattrs: Vec<Xattr>) {
+        self.if_short = Some((path.iter().map(|n| name::tidy(n)).collect(), xattrs));
     }
 
     /// Saves, and then lets somebody read what's on the tape, before the way back to the index partition. From here on until
@@ -387,9 +591,13 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
         self.save()?;
         if self.volume.state != State::Clean {
             let [index, _] = self.volume.partitions;
-            put_index(self.w, &mut self.volume, index)?;
+            match put_index(self.w, &mut self.volume, index, None) {
+                // Every session adds one here. The newest is safe on the data partition by now, so the old ones can go.
+                Err(Error::Full) => put_index(self.w, &mut self.volume, index, Some(BEHIND_LABEL))?,
+                other => other?,
+            }
             self.volume.state = State::Clean;
         }
-        Ok(self.volume)
+        if self.lost.is_empty() { Ok(self.volume) } else { Err(Error::Full) }
     }
 }

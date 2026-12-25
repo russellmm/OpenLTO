@@ -36,10 +36,12 @@ impl Scan {
         let me = self.clone();
         std::thread::spawn(move || {
             let outdated = || me.newest.load(Ordering::SeqCst) != id;
-            let plan = Plan::make(&choice, &|| {
+            // Whatever happens, the window has to hear that it's over.
+            let work = std::panic::AssertUnwindSafe(|| Plan::make(&choice, &|| {
                 me.folders.fetch_add(1, Ordering::Relaxed);
                 outdated()
-            });
+            }));
+            let plan = std::panic::catch_unwind(work).unwrap_or_else(|_| Err(std::io::Error::other("OpenLTO made a mistake while adding this up. This is a bug")));
             if outdated() {
                 return;
             }

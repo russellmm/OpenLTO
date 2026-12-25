@@ -265,7 +265,9 @@ fn trial_command(speed: bool, args: &[String]) -> ExitCode {
         }
     };
     let stop_file = output.map(|o| format!("{o}.stop"));
-    let stop = || stop_file.as_ref().is_some_and(|p| Path::new(p).exists());
+    // Ending in the middle would leave the eject button turned off.
+    tapes::stop_on_ctrl_c();
+    let stop = || tapes::stopped() || stop_file.as_ref().is_some_and(|p| Path::new(p).exists());
     match run_trial(speed, &Options { serial, bytes: gb * 1_000_000_000 }, &mut say, &stop) {
         Ok(()) => {
             say("PASSED");

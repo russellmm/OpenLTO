@@ -35,9 +35,15 @@ async function lookUp() {
 }
 /** Something about the list changes. It starts at the beginning again. */
 function narrow(change) { wish = { ...wish, most: 200, ...change }; draw(); return lookUp(); }
+let showing = 0;
 async function showFile(id) {
-  if (file?.id === id) { file = null; return draw(); }
-  try { file = await call('file', { id }); } catch (e) { fail(e); }
+  if (file?.id === id) { showing++; file = null; return draw(); }
+  const mine = ++showing;
+  let now = null;
+  try { now = await call('file', { id }); } catch (e) { fail(e); }
+  // Somebody clicked another one in the meantime.
+  if (mine !== showing) return;
+  file = now;
   draw(); askWhy(file);
   // In a narrow window it goes above the list.
   const card = $('.beside.open'); if (card && getComputedStyle(card).position !== 'sticky') card.scrollIntoView({ block: 'nearest' });
@@ -119,7 +125,7 @@ function wantAll(on) {
 }
 const FILE_CLICKS = {
   // Folders that only hold one other folder are passed through on the way down.
-  down: async v => { let last; do { last = v; await FILE_CLICKS.enter(v); if (list_.here?.id === +v && !list_.files.length && list_.folders.length === 1) v = list_.folders[0].id; } while (v !== last); },
+  down: async v => { let last; do { last = v; await FILE_CLICKS.enter(v); if (list_?.here?.id === +v && !list_.files.length && list_.folders.length === 1) v = list_.folders[0].id; } while (v !== last); },
   enter: v => narrow({ folder: +v, text: '', type: '', tape: '', show: '', ...(wish.sort === 'modified' ? { sort: 'name', down: false } : {}) }).then(() => { $('#main').scrollTop = 0; }), file: v => showFile(+v), unfile: () => { file = null; draw(); },
   sort: v => narrow(wish.sort === v ? { down: !wish.down } : { sort: v, down: v !== 'name' }), more: () => { wish.most = Math.min(5000, wish.most * 5); lookUp(); }, everywhere: () => narrow({ folder: 0 }), clear: () => narrow({ text: '', type: '', tape: '', show: '' }), show: v => narrow({ show: v }),
   copy: v => take({ on: true, file: file.id, run: +v }), uncopy: v => take({ on: false, file: file.id, run: +v }), unpick: () => { basketOf.clear(); return take({ on: false, wish: { below: true } }); },

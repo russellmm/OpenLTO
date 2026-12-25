@@ -360,6 +360,14 @@ fn impossible_paths() {
     })
     .unwrap();
     assert_eq!(contents(&mut d, &v, &["file"]), b"1");
+    // Nothing is left of a path that wasn't possible.
+    let mut v = session(&mut d, false, |s| {
+        assert!(matches!(add(s, &["new", "folder", "..", "x"], b"x"), Err(Error::Refused(_))));
+        assert!(matches!(s.add_dir(&["new", "a/b"], &Source::default()), Err(Error::Refused(_))));
+        Ok(())
+    }).unwrap();
+    assert!(v.index.find(&["new"]).is_none());
+    v.index.root.entries.clear();
 }
 
 #[test]
@@ -387,4 +395,114 @@ fn a_lightroom_catalog_with_long_names_in_deep_folders() {
     })
     .unwrap();
     assert_eq!(contents(&mut d, &v, &["fine"]), b"y");
+}
+
+/// Checks that a tape is closed properly, and that everything on its list comes back right. `seed` tells what a file's
+/// contents were made from.
+fn all_there(d: &mut Drive<Shared>, seed: impl Fn(&str) -> (usize, usize)) -> usize {
+    without_chip(d);
+    let v = Volume::open(d).unwrap();
+    assert_eq!(v.state, State::Clean);
+    let mut names = vec![];
+    v.index.walk(&mut |p, e| if matches!(e, Entry::File(_)) { names.push(p.iter().map(|s| s.to_string()).collect::<Vec<_>>()) });
+    for n in &names {
+        let (seed, len) = seed(n.last().unwrap());
+        assert!(contents(d, &v, &n.iter().map(String::as_str).collect::<Vec<_>>()) == bytes(seed, len), "{n:?}");
+    }
+    names.len()
+}
+
+/// This tape ends 1.2 MB after the drive's warning, and OpenLTO goes on for longer than that. The drive doesn't say how much
+/// room is left either.
+#[test]
+fn a_tape_that_ends_without_enough_warning() {
+    for (name, small) in [("end-large", 0), ("end-small", 40)] {
+        let (_shelf, shared, mut d) = blank(name, 1_060_000_000);
+        format(&mut Writer::begin(&mut d, SERIAL).unwrap().0, "", "").unwrap();
+        let seed = |n: &str| (n.trim_start_matches('s').parse::<usize>().unwrap(), if n.starts_with('s') { 3_000 } else { 7_000_000 });
+        // An earlier session, which has to stay as it is, and a file in it that gets a newer version.
+        session(&mut d, false, |s| add(s, &["f", "s1000"], &bytes(1000, 3_000))).unwrap();
+        let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+        shared.0.borrow_mut().0.fail(Fault { opcode: opcode::LOG_SENSE, after: 0, effect: Effect::Refuse(openlto_scsi::Sense::new(openlto_scsi::key::ILLEGAL_REQUEST, 0x24, 0)) });
+        let mut s = Session::begin(&mut w, false).unwrap();
+        let mut stored = 0;
+        let e = loop {
+            for i in 0..small {
+                let n = format!("s{}", stored * 100 + i);
+                add(&mut s, &["f", &n], &bytes(stored * 100 + i, 3_000)).unwrap();
+            }
+            match add(&mut s, &[&stored.to_string()], &bytes(stored, 7_000_000)) {
+                Ok(_) => stored += 1,
+                Err(e) => break e,
+            }
+        };
+        assert!(matches!(e, Error::Full), "{e}");
+        s.if_short(&["f"], vec![Xattr { key: "short".into(), value: b"yes".to_vec() }]);
+        s.save().unwrap();
+        let lost = s.take_lost();
+        let v = s.finish().unwrap();
+        let listed = stored + (stored + 1) * small - lost.len();
+        assert!(stored >= 7 && (small == 0 || !lost.is_empty()), "{stored} {lost:?}");
+        let Some(Entry::Dir(f)) = v.index.find(&["f"]) else { panic!("the folder is gone") };
+        assert_eq!(f.xattrs.len(), !lost.is_empty() as usize);
+        assert_eq!(all_there(&mut d, seed), listed + 1, "{lost:?}");
+        // It's as good as any other full tape.
+        session(&mut d, false, |s| {
+            assert!(matches!(add(s, &["more"], &bytes(1, 7_000_000)), Err(Error::Full)));
+            Ok(())
+        }).unwrap();
+        all_there(&mut d, seed);
+    }
+}
+
+/// With many small files, the list of them takes a good part of a small tape. OpenLTO keeps that free by asking the drive.
+#[test]
+fn a_long_list_of_files_fits_too() {
+    let (_shelf, _, mut d) = blank("long-list", 1_040_000_000);
+    format(&mut Writer::begin(&mut d, SERIAL).unwrap().0, "", "").unwrap();
+    let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+    let mut s = Session::begin(&mut w, false).unwrap();
+    let note = Source { xattrs: vec![Xattr { key: "note".into(), value: vec![b'x'; 4000] }], ..Source::default() };
+    let mut n = 0;
+    while s.add_file(&[&n.to_string()], &note, &mut &bytes(n, 1_000)[..]).is_ok() {
+        n += 1;
+    }
+    let v = s.finish().unwrap();
+    let list = v.index.to_xml().unwrap().len();
+    assert!(n > 4_000 && list > 20_000_000, "{n} files, {list} bytes");
+    assert_eq!(all_there(&mut d, |n| (n.parse().unwrap(), 1_000)), n);
+}
+
+/// Each session leaves a list of files on the index partition. Once there's no room for another, the old ones go.
+#[test]
+fn old_lists_make_way_for_a_new_one() {
+    let (_shelf, shared, mut d) = formatted("old-lists");
+    session(&mut d, false, |s| add(s, &["1"], &bytes(1, 1_000))).unwrap();
+    let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+    let mut s = Session::begin(&mut w, false).unwrap();
+    add(&mut s, &["2"], &bytes(2, 1_000)).unwrap();
+    s.save().unwrap();
+    shared.0.borrow_mut().0.fail(Fault { opcode: opcode::WRITE_6, after: 0, effect: Effect::Refuse(openlto_scsi::Sense::new(openlto_scsi::key::VOLUME_OVERFLOW, 0, 2)) });
+    let v = s.finish().unwrap();
+    assert_eq!((v.state, v.index.location.block), (State::Clean, 5));
+    assert_eq!(all_there(&mut d, |n| (n.parse().unwrap(), 1_000)), 2);
+    session(&mut d, false, |s| add(s, &["3"], &bytes(3, 1_000))).unwrap();
+    assert_eq!(all_there(&mut d, |n| (n.parse().unwrap(), 1_000)), 3);
+}
+
+/// What didn't fit was a newer version of something: the older one is still there.
+#[test]
+fn an_older_version_comes_back_if_the_newer_one_does_not_fit() {
+    let (_shelf, shared, mut d) = formatted("older");
+    session(&mut d, false, |s| add(s, &["a", "0"], &bytes(0, 2_000_000))).unwrap();
+    let (mut w, _) = Writer::begin(&mut d, SERIAL).unwrap();
+    let mut s = Session::begin(&mut w, false).unwrap();
+    add(&mut s, &["1"], &bytes(1, 1 << 20)).unwrap();
+    add(&mut s, &["a", "0"], &bytes(8, 1_000)).unwrap();
+    add(&mut s, &["a", "0"], &bytes(9, 1_000)).unwrap();
+    shared.0.borrow_mut().0.fail(Fault { opcode: opcode::WRITE_6, after: 0, effect: Effect::Refuse(openlto_scsi::Sense::new(openlto_scsi::key::VOLUME_OVERFLOW, 0, 2)) });
+    s.save().unwrap();
+    assert_eq!(s.take_lost(), [(vec!["a".to_string(), "0".into()], 1_000)]);
+    s.finish().unwrap();
+    assert_eq!(all_there(&mut d, |n| if n == "0" { (0, 2_000_000) } else { (1, 1 << 20) }), 2);
 }

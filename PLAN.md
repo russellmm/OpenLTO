@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-24, version 1.0.7):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-24, version 1.0.8):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -11,6 +11,7 @@
 - **One program does everything.** With "Keep OpenLTO running" on, it stays next to the clock after its window is closed, starts at sign-in, and runs scheduled backups.
 - **Every file gets a SHA-256 checksum** as it's written, stored on the tape. "Verified" means that OpenLTO read the tape back and compared.
 - **A tape can't be overwritten by accident.** OpenLTO checks the serial number right before writing, and only writes after what's there. To erase a tape with files on it, you type its name.
+- **Only what needs administrator rights has them.** On Windows, a tape drive takes them, and making previews of files from anywhere doesn't, so a second process without them does that (1.0.8).
 - **Backing up and checking don't write your files to any disk,** so SSDs are spared.
 
 ## Feature list
@@ -33,7 +34,7 @@
 | Many small files, packed together on tape | Done | 47,000 files in about half a minute |
 | Quick small backups | Done | Two trips along the tape instead of four (1.0.3) |
 | Two copies on two sets of tapes | Done | Not tried with two real tapes in one backup |
-| Continue on another tape when one is full | Done | Two real tapes: 47,325 files, 11.5 GB, with a first tape that only seemed full. Not tried with a tape that's really full |
+| Continue on another tape when one is full | Done | Two real tapes: 47,325 files, 11.5 GB, with a first tape that only seemed full. OpenLTO keeps enough of each tape free for its list of files, and if a tape still ends too soon, the last files go on the next one (1.0.8). Not tried with a tape that's really full |
 | Files that other programs have open | Windows | A Windows snapshot. Not tried with Lightroom or Outlook |
 | Schedules, "when I insert its tape", and catching up on missed ones | Done | Not tried with a real tape being inserted |
 | Encryption (AES-256, done by the drive) | Done | A key can't be used before there's a saved copy of it |
@@ -41,7 +42,7 @@
 | After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
 | Network folders | Partly | As drives that the system has connected, not by address with a password |
 | Split a file that's larger than a tape | Not yet | |
-| Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept |
+| Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept. Links that another program put on a tape are restored on Linux, if they stay in the folder you restore to |
 | Snapshots on Linux (Btrfs, LVM, ZFS) | Not yet | |
 | Store identical files only once | Not yet | |
 | Commands to run before and after a backup | Not yet | |

@@ -32,10 +32,12 @@ fn main() {
         Ok(p) => say(format!("made in {:.1} s: {} reads {:?}", begun.elapsed().as_secs_f64(), p.display(), std::fs::read_to_string(&p))),
         Err(e) => say(format!("not made: {e}")),
     }
-    say(format!("written down: {:?}", std::fs::read_to_string(own.join("snapshots.txt"))));
+    // For an administrator, that's in the registry, where nobody else can change it.
+    let noted = || std::process::Command::new("reg").args(["query", r"HKLM\SOFTWARE\OpenLTO"]).output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(&own.display().to_string()));
+    say(format!("written down: {}, in a file: {}", noted(), own.join("snapshots.txt").exists()));
     let begun = Instant::now();
     drop(s);
-    say(format!("removed in {:.1} s, still written down: {}", begun.elapsed().as_secs_f64(), own.join("snapshots.txt").exists()));
+    say(format!("removed in {:.1} s, still written down: {}", begun.elapsed().as_secs_f64(), noted()));
 
     let service = Service::new(&dir.join("data")).unwrap();
     let ask = |name: &str, args| service.call(name, args).unwrap_or_else(|e| panic!("{name}: {e}"));

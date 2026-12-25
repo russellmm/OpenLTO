@@ -1352,6 +1352,11 @@ fn how_a_tape_does_over_time() {
     assert_eq!((whens(&away), &away["notes"], &away["read"]), (whens(&h), &json!([]), &json!(null)));
     b.ask("read_tape", json!({}));
     assert_eq!(whens(&health(&b)), whens(&h));
+    // It goes by the serial number, so it also stays with a tape that's taken off the list, erased and named something else.
+    b.ask("remove_tape", json!({ "tape": "REAL1", "typed": "" }));
+    b.ask("prepare_tape", json!({ "tape": "REAL1", "typed": "Photos", "name": "Music" }));
+    assert_eq!(whens(&health(&b)), whens(&h));
+    b.ask("erase", json!({ "tape": "REAL1", "typed": "Music", "name": "Photos" }));
 
     // A test counts too.
     b.ask("test_drive", json!({ "tape": "REAL1", "typed": "Photos", "name": "Photos", "gb": 1 }));
@@ -1867,4 +1872,77 @@ fn backups_from_the_other_system() {
     let tomorrow = b.ask("plans", json!({}))["now"].as_i64().unwrap() + 86_400;
     assert!(b.ask("plans", json!({}))["next"]["Away"].is_null());
     assert!(b.service.at_this_time(tomorrow).is_empty() && b.ask("plans", json!({}))["coming"].is_null());
+}
+
+/// Two tapes are full, and then the files that are left are deleted. The third tape never got anything, so the backup doesn't
+/// belong to it.
+#[test]
+fn a_tape_that_got_nothing_is_not_the_backups_tape() {
+    let mut b = Bench::new("got-nothing");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    // 60 MB for files. These tapes end sooner than the drive warns.
+    let put = |serial: &str| {
+        let (at, mut d) = (b.dir.join(serial), desk.0.lock().unwrap());
+        drop(d.take());
+        d.insert(if at.exists() { Tape::open(&at).unwrap() } else { Tape::create(&at, serial, 1_060_000_000).unwrap() }).unwrap();
+    };
+    let wait = |used: usize| {
+        let begun = Instant::now();
+        loop {
+            let j = b.ask("job", json!({}));
+            if j["step"] == "waiting" && j["need"]["used"].as_array().unwrap().len() == used {
+                return;
+            }
+            assert!(!j.is_null() && begun.elapsed() < Duration::from_secs(60), "{}", b.ask("everything", json!({}))["activity"][0]["text"]);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    fs::remove_dir_all(b.dir.join("in/sub")).unwrap();
+    fs::remove_file(b.dir.join("in/a.txt")).unwrap();
+    let names: Vec<String> = (0..28).map(|i| format!("{i:02}.bin")).collect();
+    for (i, n) in names.iter().enumerate() {
+        fs::write(b.dir.join("in").join(n), vec![i as u8; 5_000_000]).unwrap();
+    }
+    for (serial, name) in [("REAL1", "One"), ("REAL2", "Two"), ("REAL3", "Three")] {
+        put(serial);
+        b.ask("prepare_tape", json!({ "tape": serial, "typed": serial, "name": name }));
+    }
+    put("REAL1");
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": "REAL1", "check": true }));
+    wait(1);
+    put("REAL2");
+    b.ask("next_tape", json!({ "tape": "REAL2" }));
+    wait(2);
+    let left: Vec<&String> = names.iter().filter(|n| b.ask("search", json!({ "text": n }))["count"] == 0).collect();
+    assert!(!left.is_empty() && left.len() < 20, "{left:?}");
+    left.iter().for_each(|n| fs::remove_file(b.dir.join("in").join(n)).unwrap());
+    put("REAL3");
+    b.ask("next_tape", json!({ "tape": "REAL3" }));
+    let r = b.wait();
+    assert_eq!((&r["text"], &r["tape"], &r["tape_name"], &r["tapes"]), (&json!("Verified"), &json!("REAL2"), &json!("Two"), &json!(["One", "Two"])), "{r:#}");
+    assert_eq!(b.ask("everything", json!({}))["jobs"][0]["tape"], "REAL2");
+    // And that's where the next one goes on.
+    put("REAL2");
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": "REAL2", "check": true }));
+    assert_eq!(b.wait()["text"], "Nothing has changed");
+}
+
+/// The serial number comes from the cartridge's chip, and could be the way to another folder.
+#[test]
+fn a_tape_with_a_path_as_its_number() {
+    let mut b = Bench::new("odd-number");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    let serial = if cfg!(windows) { r"..\..\escaped" } else { "../../escaped" };
+    desk.0.lock().unwrap().insert(Tape::create(&b.dir.join("tape"), serial, 1_250_000_000).unwrap()).unwrap();
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    let mut d = openlto_drive::Drive::new(Box::new(desk.clone()) as AnyLink);
+    openlto_ltfs::format(&mut openlto_drive::tape::Writer::begin(&mut d, serial).unwrap().0, "Odd", "").unwrap();
+    drop(d);
+    assert_eq!(b.ask("read_tape", json!({})), serial);
+    assert!(!b.dir.join("escaped.xml").exists());
+    let books = || fs::read_dir(b.dir.join("data/books")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect::<Vec<_>>();
+    assert_eq!(books().len(), 1, "{:?}", books());
+    b.ask("remove_tape", json!({ "tape": serial, "typed": "" }));
+    assert!(books().is_empty(), "{:?}", books());
 }

@@ -53,7 +53,7 @@ for p in libraries:
             found = texts(by_name['cssparser'])
         elif p['name'] == 'alloc-stdlib':
             found = texts(by_name['alloc-no-stdlib'])
-        elif 'MIT' in p['license'] and 'AND' not in p['license']:
+        elif 'MIT' in (p['license'] or '') and 'AND' not in p['license']:
             found = [MIT.format(who=', '.join(re.sub(r'\s*<.*?>', '', a) for a in p['authors']) or f"the authors of {p['name']}")]
     if not found:
         missing.append(f"{p['name']} {p['version']} ({p['license']})")

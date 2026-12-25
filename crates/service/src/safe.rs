@@ -43,7 +43,8 @@ struct Looked {
 impl Safe {
     /// Gives up on what it's looking for.
     pub fn stop(&self) {
-        self.newest.fetch_add(1, Ordering::SeqCst);
+        *lock(&self.result) = None;
+        self.stopped.store(self.newest.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
     }
 }
 
@@ -51,6 +52,8 @@ impl Safe {
 pub struct Safe {
     newest: AtomicU64,
     seen: AtomicU64,
+    /// This one was never begun, only the one before it ended.
+    stopped: AtomicU64,
     result: Mutex<Option<Looked>>,
 }
 
@@ -144,6 +147,10 @@ impl Safe {
     pub fn state(&self, below: &str) -> Value {
         let newest = self.newest.load(Ordering::SeqCst);
         let result = lock(&self.result);
+        if newest == self.stopped.load(Ordering::SeqCst) {
+            // As if nobody had asked for anything yet.
+            return json!({ "id": 0, "busy": false, "seen": 0 });
+        }
         let Some(Looked { folder, found, .. }) = result.as_ref().filter(|r| r.id == newest) else {
             return json!({ "id": newest, "busy": newest > 0, "seen": self.seen.load(Ordering::Relaxed) });
         };

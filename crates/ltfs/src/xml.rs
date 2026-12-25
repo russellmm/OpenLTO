@@ -13,6 +13,8 @@ pub fn escape(out: &mut String, s: &str) {
             '>' => out.push_str("&gt;"),
             // Otherwise a reader turns it into a line feed.
             '\r' => out.push_str("&#xD;"),
+            // XML has no way to write these, and with one of them, nobody could read the rest either.
+            c if !crate::name::fits_xml(c.encode_utf8(&mut [0; 4])) => out.push('\u{FFFD}'),
             c => out.push(c),
         }
     }

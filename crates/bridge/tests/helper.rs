@@ -4,7 +4,7 @@ use openlto_bridge::wire::{answer, Drives, End, Remote};
 use openlto_drive::{report::status, tape::Writer, Drive};
 use openlto_ltfs::{Session, Source, Volume};
 use openlto_scsi::opcode::*;
-use openlto_scsi::virt::{Tape, VirtualDrive};
+use openlto_scsi::virt::{Effect, Fault, Tape, VirtualDrive};
 use openlto_scsi::{Cards, Completion, Data, Error, Found, Result, Temperatures, Transport};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -262,4 +262,74 @@ fn nonsense_ends_the_conversation() {
         drop(far);
         let _ = near.read_to_end(&mut vec![]);
     }
+}
+
+/// Straight to the guard, with a drive that the test can reach from the side.
+#[derive(Clone)]
+struct Beside(Arc<Mutex<VirtualDrive>>);
+impl Transport for Beside {
+    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        self.0.lock().unwrap().execute(cdb, data, timeout)
+    }
+}
+
+const WRITE: [u8; 6] = [WRITE_6, 0, 0, 0, 4, 0];
+
+fn guarded(name: &str) -> (std::path::PathBuf, Beside, openlto_bridge::Guard<Beside>) {
+    let dir = std::env::temp_dir().join(format!("openlto-guard-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut v = VirtualDrive::new();
+    v.insert(Tape::create(&dir.join("may"), "MAY", 5_000_000_000).unwrap()).unwrap();
+    let b = Beside(Arc::new(Mutex::new(v)));
+    let mut g = openlto_bridge::Guard::new(b.clone(), vec!["MAY".into()]);
+    while g.execute(&WRITE, Data::Out(b"fine"), SOON).unwrap().status != openlto_scsi::status::GOOD {}
+    (dir, b, g)
+}
+
+#[test]
+fn asking_what_is_wrong_hides_no_other_tape() {
+    let (dir, b, mut g) = guarded("sense");
+    drop(b.0.lock().unwrap().take());
+    b.0.lock().unwrap().insert(Tape::create(&dir.join("not"), "MAYNOT", 5_000_000_000).unwrap()).unwrap();
+    let mut sense = [0u8; 64];
+    assert_eq!(g.execute(&[REQUEST_SENSE, 0, 0, 0, 64, 0], Data::In(&mut sense), SOON).unwrap().status, openlto_scsi::status::GOOD);
+    let e = g.execute(&WRITE, Data::Out(b"evil"), SOON).unwrap_err();
+    assert!(e.to_string().contains("MAYNOT"), "{e}");
+    drop((g, b));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// If the drive says that finding out the serial number took some effort, that isn't the answer to the write.
+#[test]
+fn an_odd_answer_is_not_a_written_block() {
+    let (dir, b, mut g) = guarded("odd");
+    let mut sense = [0u8; 64];
+    g.execute(&[REQUEST_SENSE, 0, 0, 0, 64, 0], Data::In(&mut sense), SOON).unwrap();
+    b.0.lock().unwrap().fail(Fault { opcode: READ_ATTRIBUTE, after: 0, effect: Effect::Refuse(openlto_scsi::Sense::new(openlto_scsi::key::RECOVERED_ERROR, 0x5D, 0)) });
+    // It came without a serial number here, so nothing may be written.
+    assert!(g.execute(&WRITE, Data::Out(b"lost"), SOON).is_err());
+    assert_eq!(g.execute(&WRITE, Data::Out(b"kept"), SOON).unwrap().transferred, 4);
+    drop((g, b));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn only_the_settings_it_knows() {
+    let (dir, b, mut g) = guarded("settings");
+    let head = [0, 0, 0, 0x10, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut passes = |save: u8, pages: &[u8], head: &[u8]| {
+        let list = [head, pages].concat();
+        let r = g.execute(&[MODE_SELECT_10, 0x10 | save, 0, 0, 0, 0, 0, 0, list.len() as u8, 0], Data::Out(&list), SOON);
+        !r.is_err_and(|e| e.to_string().contains("doesn't pass"))
+    };
+    let (divide, protect, compress) = ([0x11, 2, 0, 0], [0x50, 1, 0, 2, 0, 0], [0x0F, 2, 0, 0]);
+    assert!(passes(0, &divide, &head) && passes(0, &protect, &head) && passes(0, &[&divide[..], &protect].concat(), &head));
+    let mut far = head;
+    far[6] = 1;
+    for (what, save, pages, head) in [("kept for good", 1, divide.to_vec(), &head[..]), ("another page behind", 0, [divide, compress].concat(), &head), ("another page", 0, compress.to_vec(), &head), ("cut off", 0, vec![0x11, 9, 0], &head), ("a long header", 0, divide.to_vec(), &far), ("nothing", 0, vec![], &head), ("no header", 0, vec![], &head[..5])] {
+        assert!(!passes(save, &pages, head), "{what}");
+    }
+    drop((g, b));
+    std::fs::remove_dir_all(dir).unwrap();
 }

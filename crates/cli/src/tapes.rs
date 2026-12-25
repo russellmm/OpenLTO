@@ -632,13 +632,13 @@ impl Watch for Lines {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
-fn stopped() -> bool {
+pub fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
 }
 
 /// The first Ctrl+C finishes cleanly. The second ends the program, as usual.
 #[cfg(windows)]
-fn stop_on_ctrl_c() {
+pub fn stop_on_ctrl_c() {
     use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
     unsafe extern "system" fn pressed(_: u32) -> i32 {
         i32::from(!STOP.swap(true, Ordering::Relaxed))
@@ -647,7 +647,7 @@ fn stop_on_ctrl_c() {
 }
 
 #[cfg(unix)]
-fn stop_on_ctrl_c() {
+pub fn stop_on_ctrl_c() {
     extern "C" fn pressed(_: libc::c_int) {
         if STOP.swap(true, Ordering::Relaxed) {
             unsafe { libc::_exit(130) };

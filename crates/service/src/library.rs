@@ -265,11 +265,23 @@ pub fn size_of(d: &Dir) -> Amount {
     })
 }
 
-/// Replaces a file in one go, so that a crash leaves the old one or the new one.
+/// What a tape's file is called. The serial number comes from the chip on the cartridge, and somebody could have put
+/// anything there, such as the way to another folder. Real ones only have letters and digits, and stay as they are.
+fn file_name(serial: &str) -> String {
+    let mut name = String::new();
+    for (i, b) in serial.bytes().enumerate() {
+        if b.is_ascii_alphanumeric() || i > 0 && matches!(b, b'-' | b'_') {
+            name.push(b as char);
+        } else {
+            name.push_str(&format!("%{b:02X}"));
+        }
+    }
+    // To Windows, a few names are devices.
+    if openlto_engine::paths::windows_name(&name) != name { format!("%{name}") } else { name }
+}
+
 fn store(path: &Path, text: &str) -> io::Result<()> {
-    let new = path.with_extension("new");
-    fs::write(&new, text)?;
-    fs::rename(&new, path)
+    disk::replace(path, text, disk::For::Anybody)
 }
 
 impl KnownJob {
@@ -387,6 +399,10 @@ impl Library {
     /// For files that other programs have open, if somebody wants them that way.
     pub fn snapshots(&self) -> Option<Arc<dyn openlto_engine::Frozen>> {
         (cfg!(windows) && self.settings().snapshots).then(|| Arc::new(Snapshots::new(&self.own)) as _)
+    }
+
+    fn book_file(&self, serial: &str) -> PathBuf {
+        self.folder.join("books").join(format!("{}.xml", file_name(serial)))
     }
 
     pub fn practice_folder(&self) -> PathBuf {
@@ -654,7 +670,7 @@ impl Library {
     pub fn forget_files(&self, serial: &str) {
         lock(&self.books).remove(serial);
         *lock(&self.whole) = None;
-        let _ = fs::remove_file(self.folder.join("books").join(format!("{serial}.xml")));
+        let _ = fs::remove_file(self.book_file(serial));
         if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
             (t.used, t.free, t.written, t.cut_off, t.made) = (Amounts::default(), 0, None, false, now());
         }
@@ -680,7 +696,7 @@ impl Library {
         // Before the file, so that whoever sees the new file also gets the new list.
         lock(&self.books).insert(serial.into(), Arc::new(volume.index.clone()));
         *lock(&self.whole) = None;
-        store(&self.folder.join("books").join(format!("{serial}.xml")), &text).map_err(say)?;
+        store(&self.book_file(serial), &text).map_err(say)?;
         {
             let mut all = lock(&self.tapes);
             if let Some(t) = all.iter_mut().find(|t| t.serial == serial) {
@@ -715,7 +731,7 @@ impl Library {
             return Ok(b.clone());
         }
         let known = self.tape(serial)?;
-        let kept = fs::read_to_string(self.folder.join("books").join(format!("{}.xml", known.serial))).ok().and_then(|s| Index::parse(&s).ok());
+        let kept = fs::read_to_string(self.book_file(&known.serial)).ok().and_then(|s| Index::parse(&s).ok());
         let book = match kept {
             Some(b) => b,
             None => {
@@ -738,7 +754,7 @@ impl Library {
     /// Each tape's serial number, when its kept list of files last changed, and whether it's a real tape.
     pub fn stamps(&self) -> Vec<(String, String, bool)> {
         let stamp = |serial: &str| {
-            let m = fs::metadata(self.folder.join("books").join(format!("{serial}.xml"))).ok()?;
+            let m = fs::metadata(self.book_file(serial)).ok()?;
             let t = Time::from(m.modified().ok()?);
             Some(format!("{} {}.{:09}", m.len(), t.seconds, t.nanos))
         };
@@ -750,7 +766,7 @@ impl Library {
         if let Some(b) = lock(&self.books).get(serial) {
             return Some(b.clone());
         }
-        let text = fs::read_to_string(self.folder.join("books").join(format!("{serial}.xml"))).ok()?;
+        let text = fs::read_to_string(self.book_file(serial)).ok()?;
         let book = Arc::new(Index::parse(&text).ok()?);
         // A backup may have put a newer one there in the meantime.
         Some(lock(&self.books).entry(serial.into()).or_insert(book).clone())
@@ -1089,4 +1105,17 @@ fn line(name: &str, path: &str, file: bool, origin: Option<&str>, size: Amount, 
         None => name,
     };
     json!({ "name": shown, "path": path, "file": file, "size": Amounts::from(size), "when": when.seconds })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_tapes_file_stays_in_its_folder() {
+        for serial in ["HU12345678", "PRACTICE01", "VT-1_a"] {
+            assert_eq!(super::file_name(serial), serial);
+        }
+        for (serial, name) in [("..\\..\\x", "%2E%2E%5C%2E%2E%5Cx"), ("../x", "%2E%2E%2Fx"), ("C:x", "C%3Ax"), ("%2E", "%252E"), ("CON", "%CON"), ("", ""), ("-a", "%2Da")] {
+            assert_eq!(super::file_name(serial), name);
+        }
+    }
 }

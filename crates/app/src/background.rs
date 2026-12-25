@@ -69,7 +69,7 @@ pub fn tell(app: &AppHandle, news: &News) {
 /// Most desktops have this. It's no loss if this one doesn't.
 #[cfg(not(windows))]
 fn message(_: &AppHandle, news: &News) -> std::io::Result<()> {
-    let mut c = std::process::Command::new("notify-send").args(["--app-name=OpenLTO", "--icon=com.openlto.app", &news.title, &news.text]).spawn()?;
+    let mut c = std::process::Command::new("notify-send").args(["--app-name=OpenLTO", "--icon=com.openlto.app", "--", &news.title, &news.text]).spawn()?;
     // Nobody else would clear it away.
     std::thread::spawn(move || drop(c.wait()));
     Ok(())

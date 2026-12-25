@@ -204,7 +204,10 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
             if unsaved >= job.save_every {
                 watch.step("Saving the list of files");
                 set_dates(&mut session, &dates)?;
-                session.save()?;
+                if save(&mut session, &mut stored)? {
+                    end = End::TapeFull;
+                    break;
+                }
                 watch.step("Writing");
                 unsaved = 0;
             }
@@ -213,16 +216,22 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     });
     result?;
     set_dates(&mut session, &dates)?;
-    let word = match end {
+    let with = |word: &str| -> Vec<Xattr> { [Xattr { key: RESULT.into(), value: word.into() }].into_iter().chain(notes.clone()).collect() };
+    const FULL: &str = "tape full";
+    session.describe(&refs(&folder), with(match end {
         End::Complete => "complete",
         End::Stopped => "stopped",
-        End::TapeFull | End::OtherContents => "tape full",
-    };
-    notes.insert(0, Xattr { key: RESULT.into(), value: word.into() });
-    session.describe(&refs(&folder), notes)?;
+        End::TapeFull | End::OtherContents => FULL,
+    }))?;
+    if end == End::Complete {
+        session.if_short(&refs(&folder), with(FULL));
+    }
+    watch.step("Saving the list of files");
+    if save(&mut session, &mut stored)? && end == End::Complete {
+        end = End::TapeFull;
+    }
     let mut early = None;
     if job.check && !watch.stop() && stored.bytes <= SMALL {
-        watch.step("Saving the list of files");
         early = Some(session.look(|drive, volume| check(drive, volume, &refs(&folder), watch))?);
     }
     watch.step("Finishing the tape");
@@ -239,6 +248,16 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
         return Err(Error::Damaged("the list of files doesn't come back the way it was written".into()));
     }
     Ok(Outcome { folder, end, stored, frozen: queue.frozen(), problems, checked: Some(checked), volume })
+}
+
+/// Saves the list of files. Says whether the tape was too short for all of them, so that some have to go on another one.
+fn save<T: Transport>(session: &mut Session<'_, '_, T>, stored: &mut Amount) -> Result<bool> {
+    session.save()?;
+    let lost = session.take_lost();
+    for (_, length) in &lost {
+        *stored = Amount { files: stored.files.saturating_sub(1), bytes: stored.bytes.saturating_sub(*length) };
+    }
+    Ok(!lost.is_empty())
 }
 
 fn set_dates<T: Transport>(session: &mut Session<'_, '_, T>, dates: &[(Vec<String>, Times)]) -> Result<()> {

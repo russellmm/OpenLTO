@@ -33,6 +33,7 @@ pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answ
     if !(1..=2000).contains(&wish.gb) {
         return Err("A test can write 1 to 2,000 GB.".into());
     }
+    let alone = running.alone()?;
     let now = library.real.look(false, None);
     let t = &now["tape"];
     if now["state"] != "ready" || t["serial"] != wish.tape.as_str() {
@@ -63,7 +64,7 @@ pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answ
     }
     let first = Now { kind: "test".into(), name: "Drive test".into(), tape_name: name.clone(), step: "getting-ready".into(), ..Now::default() };
     let serial = wish.tape.clone();
-    begin(running, library, first, wish.tape, move |library, watch| run(library, watch, &serial, &label, &name, bytes, room))
+    begin(alone, running, library, first, wish.tape, move |library, watch| run(library, watch, &serial, &label, &name, bytes, room))
 }
 
 fn run(library: &Arc<Library>, watch: &mut Reporter, serial: &str, label: &str, name: &str, bytes: u64, room: u64) -> Answer<Ending> {

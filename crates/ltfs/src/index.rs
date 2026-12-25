@@ -198,14 +198,20 @@ impl Index {
         if path.len() >= DEEPEST {
             return Err(Error::Refused(format!("Folders can't be more than {DEEPEST} deep.")));
         }
+        // Whatever is wrong comes out before anything is made.
+        for (n, part) in path.iter().enumerate() {
+            if let Some(why) = name::problem(part) {
+                return Err(Error::Refused(format!("\"{part}\" can't be a folder on the tape: {why}.")));
+            }
+            if matches!(self.find(&path[..=n]), Some(Entry::File(_))) {
+                return Err(Error::Refused(format!("\"{part}\" is a file on the tape, so it can't be a folder too.")));
+            }
+        }
         // The numbers are taken first, because the folders below are borrowed one inside the other.
         let missing = (1..=path.len()).filter(|&n| self.find(&path[..n]).is_none()).count();
         let mut ids = (0..missing).map(|_| self.next_id()).collect::<Result<Vec<_>>>()?.into_iter();
         let mut dir = &mut self.root;
         for part in path {
-            if let Some(why) = name::problem(part) {
-                return Err(Error::Refused(format!("\"{part}\" can't be a folder on the tape: {why}.")));
-            }
             let key = name::tidy(part);
             if !dir.entries.contains_key(&key) {
                 (dir.times.modified, dir.times.changed) = (Time::now(), Time::now());

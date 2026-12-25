@@ -11,8 +11,8 @@ async function showKey(id) {
   let sheet;
   try { sheet = await call('key_sheet', { id }); } catch (e) { return fail(e); }
   const code = sheet.split('\n').filter(l => l.startsWith('    ')).map(l => l.trim()), known = data.keys.find(k => k.id === id)?.saved;
-  dialog(html`<form data-confirmkey="${id}"><h2>Save a copy of key ${keyName(id)}</h2><p><b>If you lose this key, you lose everything on the tapes that use it.</b> Nobody can recover it for you, so keep a copy somewhere other than this computer. Printing it is a good idea too.</p>
-    <pre class="code">${code.join('\n')}</pre><div class="row" style="justify-content:flex-start;margin:0 0 16px"><button type="button" data-savekey="${id}">Save as a file…</button><span class="soft" id="keysaved"></span></div>
+  dialog(html`<form data-confirmkey="${id}"><h2>Save a copy of key ${keyName(id)}</h2><p><b>If you lose this key, you lose everything on the tapes that use it.</b> Nobody can recover it for you, so keep a copy somewhere other than this computer. A printed copy is a good idea, too.</p>
+    <pre class="code">${code.join('\n')}</pre><div class="row" style="justify-content:flex-start;margin:0 0 16px"><button type="button" data-savekey="${id}">Save as a file…</button><button type="button" data-printkey="${id}">Print…</button><span class="soft" id="keysaved"></span></div>
     ${known ? '' : html`<label for="proof"><b>To confirm you have a copy, type the last two groups of the code</b></label><input type="text" id="proof" autocomplete="off" spellcheck="false" placeholder="XXXX XXXX" style="margin-top:6px;max-width:220px"><p id="prooferror" role="alert" style="color:var(--bad);margin:6px 0 0"></p>`}
     <div class="row"><button type="button" data-close>${known ? 'Done' : 'Not now'}</button>${known ? '' : html`<button class="go">Confirm</button>`}</div></form>`, true);
 }
@@ -35,6 +35,9 @@ const KEY_CLICKS = {
     const path = window.__TAURI__ ? await call('choose_file', { kind: 'key', name: `OpenLTO key ${keyName(id)}.txt` }) : prompt('Where to save it');
     if (!path) return;
     try { await call('save_key', { id, path }); $('#keysaved').textContent = 'Saved.'; } catch (e) { $('#keysaved').textContent = String(e); }
+  },
+  printkey: async id => {
+    try { $('#print').innerHTML = piece(html`<pre class="sheet key">${await call('key_sheet', { id })}</pre>`); window.print(); } catch (e) { fail(e); }
   },
   keyfile: async () => { const path = window.__TAURI__ ? await call('choose_file', { kind: 'open' }) : prompt('Which file'); if (path) try { await addKey({ path }); } catch (e) { fail(e); } },
 };

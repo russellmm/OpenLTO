@@ -166,3 +166,78 @@ pub fn free(folder: &Path) -> Option<u64> {
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(path.as_ptr(), &mut s) } == 0).then_some(s.f_bavail as u64 * s.f_frsize as u64)
 }
+/// Where programs keep what belongs to this person on this computer. From Windows itself: any program can change the
+/// variables that others start with.
+#[cfg(windows)]
+pub fn own_folder() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        let text = SHGetKnownFolderPath(&FOLDERID_LocalAppData, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        path.map(Into::into)
+    }
+}
+
+/// Who may read a file OpenLTO makes. Windows goes by the folder it's in, which only its owner and administrators can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    Anybody,
+    /// It holds a secret.
+    Owner,
+}
+
+/// Replaces a file in one go. The new one is really on the disk before it takes the place of the old one, so that whatever
+/// happens, even if the power fails, there's always one or the other.
+pub fn replace(path: &Path, text: &str, who: For) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    // One that was left behind may be readable for others.
+    match std::fs::remove_file(&new) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    write(&new, text, who)?;
+    std::fs::rename(&new, path)?;
+    #[cfg(unix)]
+    if let Some(folder) = path.parent() {
+        // The new name, too. Not every kind of disk can be asked for that.
+        let _ = std::fs::File::open(folder).and_then(|f| f.sync_all());
+    }
+    Ok(())
+}
+
+/// Writes a file, and waits until it's on the disk.
+pub fn write(path: &Path, text: &str, who: For) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut o = std::fs::File::options();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if who == For::Owner {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        o.mode(0o600);
+    }
+    let mut f = o.open(path)?;
+    // It may have been there before.
+    only_owner(path, who == For::Owner);
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
+/// Keeps others on this computer from reading a file or a folder, if `yes`. Disks from Windows don't know about that on
+/// Linux, and then it stays the way it is.
+pub fn only_owner(path: &Path, yes: bool) {
+    #[cfg(unix)]
+    if yes {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(m) = std::fs::metadata(path) {
+            let mode = m.permissions().mode();
+            if mode & 0o077 != 0 {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & !0o077));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (path, yes);
+}
+

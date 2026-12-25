@@ -52,7 +52,9 @@ pub struct Real {
     door: Box<dyn Door>,
     /// For tapes that are encrypted.
     pub keys: Keys,
-    /// What the drive said last. Held while asking, so that nobody else gets in between.
+    /// Held while asking the drive something, so that nobody else gets in between. That can take minutes.
+    asking: Mutex<()>,
+    /// What the drive said last.
     last: Mutex<Value>,
 }
 
@@ -68,7 +70,7 @@ pub struct Loaded {
 
 impl Real {
     pub fn new(door: Box<dyn Door>, keys: Keys) -> Real {
-        Real { door, keys, last: Mutex::new(Value::Null) }
+        Real { door, keys, asking: Mutex::default(), last: Mutex::new(Value::Null) }
     }
 
     fn reach(&self, tell: Option<Tell>) -> Answer<AnyDrive> {
@@ -84,7 +86,7 @@ impl Real {
 
     /// The drive with a tape that's ready to use. `tell` hears its temperature while it's writing or reading.
     fn ready(&self, tell: Option<Tell>) -> Answer<(AnyDrive, Loaded)> {
-        let _nobody_else = lock(&self.last);
+        let _nobody_else = lock(&self.asking);
         let mut d = self.reach(tell)?;
         let begun = Instant::now();
         loop {
@@ -176,7 +178,7 @@ impl Real {
 
     /// How the drive is, and how fast it's connected, in bytes per second. Only reads, and doesn't need a tape.
     pub fn check(&self) -> Answer<(Report, Option<f64>)> {
-        let _nobody_else = lock(&self.last);
+        let _nobody_else = lock(&self.asking);
         let mut d = self.reach(None)?;
         let report = status(&mut d).map_err(say)?;
         // Not in the middle of loading or cleaning.
@@ -194,15 +196,15 @@ impl Real {
     }
 
     pub fn eject(&self) -> Answer<()> {
-        let _nobody_else = lock(&self.last);
+        let _nobody_else = lock(&self.asking);
         self.reach(None)?.eject().map_err(say)
     }
 
     /// How the drive is, for the window. While a job has it (`in_use`), this is what it said before that, except for the
     /// temperature, if the job knows it (`degrees`).
     pub fn look(&self, in_use: bool, degrees: Option<u64>) -> Value {
-        let mut last = lock(&self.last);
         if in_use {
+            let mut last = lock(&self.last);
             if last.is_object() {
                 last["in_use"] = json!(true);
                 if last["model"].is_string() {
@@ -215,7 +217,8 @@ impl Real {
             }
             return last.clone();
         }
-        *last = match self.door.open() {
+        let _nobody_else = lock(&self.asking);
+        let now = match self.door.open() {
             Ok(None) => json!({ "state": "none" }),
             Err(e @ (Error::InUse | Error::Winding)) => json!({ "state": "busy", "winding": matches!(e, Error::Winding) }),
             Err(Error::NoRights) => json!({ "state": "rights" }),
@@ -229,7 +232,8 @@ impl Real {
                 Err(e) => json!({ "state": "trouble", "text": say(e) }),
             },
         };
-        last.clone()
+        lock(&self.last).clone_from(&now);
+        now
     }
 }
 

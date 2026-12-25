@@ -63,7 +63,7 @@ function testTool() {
 }
 function cleanTool() {
   const d = data.drive, trouble = d?.model ? '' : driveTrouble(), done = cleanings != null && d?.cleanings > cleanings, busy = d?.state === 'cleaning';
-  const now = (busy ? 'The drive is cleaning itself. It ejects the cartridge when it’s done, usually within 5 minutes.' : { no: 'The drive doesn’t need cleaning.', due: 'The drive is due for cleaning.', now: 'The drive needs cleaning now.' }[d.cleaning] || 'The drive didn’t say whether it needs cleaning.');
+  const now = (busy ? 'The drive is cleaning itself. It ejects the cartridge when it’s done, usually within 5 minutes.' : { no: 'The drive doesn’t need cleaning.', due: 'The drive is due for cleaning.', now: 'The drive needs cleaning now.' }[d?.cleaning] || 'The drive didn’t say whether it needs cleaning.');
   return tool('clean', 'clean', 'Clean the drive', 'Only clean the drive when it asks for it, because each cleaning wears the heads a little. You need an LTO cleaning cartridge.', html`${done && !busy ? note('good', 'The drive has been cleaned.') : ''}${trouble ? '' : html`<p>${now}</p>`}${busy ? html`<div class="bar busy" role="progressbar" aria-label="Cleaning"><i></i></div>` : ''}${trouble ? '' : html`<p class="soft">${d.cleanings ? `Cleaned ${count(d.cleanings, 'time')} so far${d.hours_since_cleaning == null ? '' : `, the last time ${d.hours_since_cleaning < 1 ? 'less than an hour' : count(d.hours_since_cleaning, 'hour')} of use ago`}.` : 'It has never been cleaned.'} ${busy ? '' : 'To start, eject the tape and put the cleaning cartridge in. The drive does the rest.'}</p>`}`);
 }
 function reportTool() {
@@ -118,7 +118,7 @@ function testedDialog(serial) {
   const t = x.tests[0], apart = differs(x), row = (name, value, why) => html`<div><dt>${name}${why ? html`<small>${why}</small>` : ''}</dt><dd>${value}</dd></div>`, again = retries(t);
   const why = { excellent: 'This tape is in excellent shape.', good: 'This tape is fine for backups.', fair: again ? 'All the data came back correctly, but the drive had to stop and retry. Only use this tape for files you also have somewhere else.' : 'All the data came back correctly, but the drive had to rewrite more than it should. Only use this tape for files you also have somewhere else.', poor: 'All the data came back correctly, but the drive struggled with this tape. Don’t use it for anything important.', unknown: 'There isn’t enough information to grade this tape.' }[x.grade];
   const life = [t.made && row('Made', `${t.made}${t.maker ? `, ${t.maker}` : ''}`), t.loads != null && row('Put in a drive', count(t.loads, 'time')), t.life_written != null && row('Written', size(t.life_written)), t.life_read != null && row('Read', size(t.life_read)), t.life_write_retries != null && row('Retries while writing', number(t.life_write_retries)), t.life_read_retries != null && row('Retries while reading', number(t.life_read_retries)), (t.failed_writes != null || t.failed_reads != null) && row('Failures', number((t.failed_writes || 0) + (t.failed_reads || 0)), 'Data the drive couldn’t write or read, even after retrying.')].filter(Boolean);
-  dialog(html`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><h2 style="margin:0">${x.name}</h2>${gradeTag(x.grade)}</div>${apart ? '' : html`<p>${why}</p>`}<div class="scroll tested">
+  const now = () => html`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><h2 style="margin:0">${x.name}</h2>${gradeTag(x.grade)}</div>${apart ? '' : html`<p>${why}</p>`}<div class="scroll tested">
     ${apart ? note('warn', `This tape’s results vary a lot: between ${share100(apart[0])} and ${share100(apart[1])} had to be rewritten. The cause could be the drive or the tape, so test it once more. The grade is based on the latest test.`) : ''}
     <h3>Newest test, ${when(t.when)}</h3><dl class="lines">${row('Rewritten', share100(t.twice), 'The drive checks data right after writing it, and rewrites anything weak. Under 1% is excellent, under 5% is good, and 15% or more is poor.')}
       ${t.took ? row('Tape used', `${size(t.took)} for ${size(t.bytes)}`) : ''}
@@ -129,7 +129,8 @@ function testedDialog(serial) {
     ${life.length ? html`<h3>Lifetime totals before this test</h3><dl class="lines">${life}</dl><p class="soft">These totals come from the chip in the cartridge, so they include every drive the tape has been used in.</p>` : html`<p class="soft">Test this tape again to see its age, how much it’s been used, and how it did at each point in the test.</p>`}
     ${t.marked ? html`<p class="soft">The drive raised warning 49, “Diminished Native Capacity”, which means it thinks this tape holds less than it should. But it also reports ${t.capacity ? `a capacity of ${size(t.capacity[0])}, and a new tape holds ${size(t.capacity[1])}` : 'the tape’s full capacity'}, so this looks like a false alarm.</p>` : ''}
     ${x.tests.length > 1 ? html`<h3>All its tests</h3>${grid('tests', [{ id: 'when', name: 'When' }, { id: 'size', name: 'Test', cls: 'num' }, { id: 'twice', name: 'Rewritten', cls: 'num' }, { id: 'grade', name: 'Grade' }], x.tests.map(t => html`<tr><td>${when(t.when)}</td><td class="num">${size(t.bytes)}</td><td class="num">${share100(t.twice)}</td><td>${gradeTag(t.grade)}</td></tr>`))}` : ''}</div>
-    <div class="row"><button class="go" data-close>Done</button></div>`, true);
+    <div class="row"><button class="go" data-close>Done</button></div>`;
+  dialog(now(), true); listed = now;
 }
 
 const TOOL_CLICKS = {
