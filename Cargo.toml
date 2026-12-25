@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/scsi", "crates/drive", "crates/bridge", "crates/ltfs", "crates/engine", "crates/service", "crates/cli", "crates/app"]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.4"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+openlto-scsi = { path = "crates/scsi" }
+openlto-drive = { path = "crates/drive" }
+openlto-bridge = { path = "crates/bridge" }
+openlto-ltfs = { path = "crates/ltfs" }
+openlto-engine = { path = "crates/engine" }
+openlto-service = { path = "crates/service" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Checksums and XML are painfully slow without it, and nobody steps through them.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

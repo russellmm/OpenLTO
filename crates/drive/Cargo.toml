@@ -1,0 +1,10 @@
+[package]
+name = "openlto-drive"
+description = "What a tape drive and its cartridge say about themselves"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+openlto-scsi.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "openlto-cli"
+description = "OpenLTO's command line"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "openlto"
+path = "src/main.rs"
+
+[dependencies]
+openlto-scsi.workspace = true
+openlto-drive.workspace = true
+openlto-bridge.workspace = true
+openlto-ltfs.workspace = true
+openlto-engine.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_IO",
+  "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Console",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

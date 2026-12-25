@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window only uses OpenLTO's own command",
+  "windows": ["main"],
+  "permissions": []
+}

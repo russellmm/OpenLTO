@@ -1,0 +1,2 @@
+# Whoever is signed in at this computer may use its tape drives. OpenLTO sends its commands through these devices.
+ACTION!="remove", SUBSYSTEM=="scsi_generic", SUBSYSTEMS=="scsi", ATTRS{type}=="1", TAG+="uaccess"

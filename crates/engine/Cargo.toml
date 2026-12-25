@@ -1,0 +1,20 @@
+[package]
+name = "openlto-engine"
+description = "Backs up folders to LTFS tapes and restores them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+openlto-scsi.workspace = true
+openlto-drive.workspace = true
+openlto-ltfs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

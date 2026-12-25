@@ -1,0 +1,246 @@
+# OpenLTO: plan
+
+**Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
+
+**Status (2026-12-24, version 1.0.4):** every planned feature for 1.0 is built. Backups, checks, restores, encryption and copying a tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but nobody has tried a real drive with it yet. What's left is mostly testing: see "Before relying on it".
+
+## The short version
+
+- **Tapes use LTFS, the open standard format.** Any LTFS program can read them without OpenLTO. OpenLTO reads and writes LTFS itself, so there's nothing else to install.
+- **No tape driver needed.** OpenLTO talks to the drive through the SAS adapter's own driver.
+- **One program does everything.** With "Keep OpenLTO running" on, it stays next to the clock after its window is closed, starts at sign-in, and runs scheduled backups.
+- **Every file gets a SHA-256 checksum** as it's written, stored on the tape. "Verified" means that OpenLTO read the tape back and compared.
+- **A tape can't be overwritten by accident.** OpenLTO checks the serial number right before writing, and only writes after what's there. To erase a tape with files on it, you type its name.
+- **Backing up and checking don't write your files to any disk,** so SSDs are spared.
+
+## Feature list
+
+**Done** = built and tested. **Partly** = the rest is in the notes. **Not yet** = not built. Where something has only been tried with practice or pretend tapes, it says so.
+
+### Backup
+
+| Feature | State | Notes |
+|---|---|---|
+| Choose drives, folders, subfolders and single files in a tree, with a search box | Done | |
+| Leave out subfolders, folder names anywhere (`node_modules`), and file types | Done | |
+| Filter by file size and age; hidden and system files | Done | |
+| Show what's left out and why | Done | |
+| Estimate before starting: size, and how much tape it takes | Done | |
+| Incremental backups: only what's new or changed, and a tape fills up over time | Done | |
+| Several backups on one tape | Done | |
+| Verify after writing | Done | |
+| Large memory buffer, so the tape keeps moving | Done | |
+| Many small files, packed together on tape | Done | 47,000 files in about half a minute |
+| Quick small backups | Done | Two trips along the tape instead of four (1.0.3) |
+| Two copies on two sets of tapes | Done | Not tried with two real tapes in one backup |
+| Continue on another tape when one is full | Done | Only tried with practice and pretend tapes |
+| Files that other programs have open | Windows | A Windows snapshot. Not tried with Lightroom or Outlook |
+| Schedules, "when I insert its tape", and catching up on missed ones | Done | Not tried with a real tape being inserted |
+| Encryption (AES-256, done by the drive) | Done | A key can't be used before there's a saved copy of it |
+| Stop at any point and keep what's finished | Done | |
+| After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
+| Network folders | Partly | As drives that the system has connected, not by address with a password |
+| Split a file that's larger than a tape | Not yet | |
+| Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept |
+| Snapshots on Linux (Btrfs, LVM, ZFS) | Not yet | |
+| Store identical files only once | Not yet | |
+| Commands to run before and after a backup | Not yet | |
+| Images of whole disks | Not planned | |
+
+### Restore
+
+| Feature | State | Notes |
+|---|---|---|
+| Look through any backup or tape without putting a tape in | Done | |
+| Search every file on every tape by name, type, tape or folder | Done | |
+| Restore a backup, a folder or a single file, also as it was on an earlier date | Done | |
+| To the original place or another folder | Done | Windows folders can't be restored to their original place from Linux, and the other way around |
+| If a file exists: skip, replace, keep both, or keep the newer one | Done | |
+| Every restored file is verified | Done | |
+| Files are read in the order they're on the tape | Done | |
+| Says which tapes are needed, and asks for them | Done | |
+| Read LTFS tapes from any program | Done | |
+| Restore from tapes written by Uranium Backup | Done | Tried with version 9.8.3 |
+| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types |
+| Check every file on a tape without restoring | Done | |
+| Get files back from a damaged tape, or one without a list of files | Partly | Uses the second list on the tape, and passes over damaged files |
+| Use a tape as a drive letter or folder | Not planned | |
+
+### Tapes
+
+| Feature | State | Notes |
+|---|---|---|
+| Recognizes a tape: its own, other LTFS, blank, a cleaning cartridge, a test, or unknown | Done | |
+| Erase, name, eject | Done | |
+| List of all tapes, with contents, free space, grade, where it's kept and notes | Done | |
+| Add a tape that OpenLTO doesn't know, from the tape alone | Done | A complete recovery on another PC hasn't been tried |
+| How each tape does over time, with warnings and reminders | Done | |
+| Copy one tape to another, through memory or a folder | Done | Real tapes: 47,322 files, 11.5 GB |
+| Files on two tapes, and which files are safe to delete | Done | OpenLTO never deletes them itself |
+| Printed labels and a list of contents | Done | Without barcodes: a single drive has no use for them |
+| Practice tapes, which are folders that behave like tapes | Done | |
+| Sets of tapes with rotation and dates when they may be reused | Not yet | |
+| Write-once (WORM) tapes | Not yet | |
+| Turn an LTFS tape back into a regular one | Not yet | |
+
+### Drive
+
+| Feature | State | Notes |
+|---|---|---|
+| Temperature, errors, hours of use and the drive's warnings in plain English | Done | |
+| The last known condition of the tape in the drive | Done | |
+| Cleaning: says when it's needed, and follows it | Done | |
+| Quick check, full test with speeds, and a report to save | Done | |
+| Temperature of the SAS card | Windows | LSI SAS2 cards |
+| Stops a job if the drive gets too hot | Done | |
+| More than one drive | Not yet | |
+| Tape libraries and autoloaders | Not planned | |
+| Firmware updates | Not planned | HPE's own tool does that |
+
+### Everything else
+
+| Feature | State | Notes |
+|---|---|---|
+| History of every job, with the files that had problems | Done | |
+| Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
+| Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
+| Light and dark | Done | |
+| Shows how much space OpenLTO's data takes, and moves it to another drive | Done | |
+| Windows and Linux on the same computer use the same data | Done | Tried with WSL, not on a real Linux system |
+| Lists as spreadsheets | Done | |
+| Setup file for Windows; `.deb` and `.tar.gz` for Linux | Done | |
+| Command line | Partly | Formatting, backing up, listing, checking, restoring, and the drive's health |
+| Finish safely when the power goes out (UPS) | Not yet | |
+| Email reports | Not yet | |
+| Automatic copy of OpenLTO's own data | Not yet | The tapes have everything needed to get files back |
+
+## Before relying on it
+
+Tests with a real drive and real tapes:
+
+- [x] Copy a real tape to another one, and restore from the copy (2026-12-24).
+- [ ] A backup that goes to two real tapes.
+- [ ] Fill a whole real tape and continue on a second one.
+- [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
+- [ ] The real drive under Linux, started directly and not in WSL. The same tape should work on both systems.
+- [ ] Schedules with a real tape, and open files with Lightroom.
+
+## The drive OpenLTO is built with
+
+An HP StoreEver LTO-6 Ultrium 6250 (half-height SAS, firmware 35GD) on an LSI SAS2308 card. The card is in an external Thunderbolt enclosure, so the drive can disappear in the middle of a job, and OpenLTO has to survive that.
+
+The drive's rated speed is 160 MB/s, and below 54 MB/s it can't keep the tape moving: it stops, backs up and restarts, which is slow and wears the tape.
+At full speed, a 2.5 TB tape takes about 4.3 hours to write, and about as long again to verify.
+
+### What the drive can do (HP manuals, volumes 1, 3 and 4)
+
+- Holds 2.5 TB per LTO-6 tape before compression. Reads and writes LTO-6 and LTO-5, and rejects LTO-1 to LTO-3. LTO-4 is read-only: the drive says so itself.
+- Splits LTO-6 tapes into up to four partitions and LTO-5 into two. LTFS needs two. LTO-4 has none, so it can't hold LTFS.
+- Encrypts in hardware with AES-256, and can drop the key when the tape is unloaded.
+- Checks a CRC on every block if asked. It has no append-only mode: the setting exists and can't be changed (checked 2026-12-23).
+- Reports tape and drive health, tape history, the 64 TapeAlert warnings, and the chip inside each cartridge.
+- Reaches any file in about 50 seconds on average, 99 at most, once the tape is loaded.
+
+## Safety rules
+
+These are requirements, each with its own automatic test.
+
+1. **Nothing unrecognized is ever overwritten.** To reuse a tape holding unknown data, you type its name. There's no "always allow" option.
+2. **The tape is checked at the moment of writing**, by its cartridge serial number, not only when it's inserted.
+3. **OpenLTO itself refuses to write anywhere but the end of the data**, and asks the drive where it is before the first write. Drives that can refuse overwrites on their own are told to. This LTO-6 can't (checked 2026-12-23).
+4. **A tape isn't called good until its index is written and read back.** Each backup writes an index at the end; long ones write extra ones along the way.
+5. **"Verified" means read back from tape.** Only that is green. A backup that was only written says "Backed up, not verified", in orange.
+6. **A skipped or unreadable file is never hidden:** the result says how many files had problems, and each one is listed.
+7. **The tape is the truth, the catalog is a copy.** Losing the PC loses no backups.
+8. **A lost encryption key means lost data**, so the key backup can't be skipped.
+9. **No job writes with a drive that needs cleaning now**, or with a cleaning cartridge inside. Every job passes this check first.
+
+## How it's built
+
+```
+ Window (Tauri) ─── what it can ask for (crates/service) ─── backups and restores (crates/engine)
+                                                                      │
+ Command line ────────────────────────────────────────────── LTFS (crates/ltfs) ─── drive (crates/drive) ─── SCSI (crates/scsi)
+```
+
+| Part | Choice | Why |
+|---|---|---|
+| Interface | Tauri v2 with plain HTML, CSS and JavaScript | One interface for both systems |
+| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service |
+| Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
+| Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
+| List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
+| Virtual tape | A file that behaves like the drive, including its errors | Most of the program is built and tested without wearing out tapes |
+
+### What a tape looks like
+
+```
+/OpenLTO/<backup>/<date and time, full or incremental>/D/Pictures/...   your files, as they are
+```
+
+- What an incremental backup continues, and which files are gone, is in attributes in the tape's own list of files.
+- Files are plain files. In any LTFS program you can open the folder and copy them out.
+- Checksums use the standard `ltfs.hash.sha256sum` attribute, so other software understands them.
+- Windows permissions and streams have no place in LTFS. If OpenLTO keeps them some day, they need a file of their own on the tape.
+- LTFS lets several files share one tape block, which is how small files get packed.
+
+## No tape driver
+
+Windows normally wants a tape driver, and HPE's dates from 2020. OpenLTO's first choice is to use none:
+
+1. **Driverless (first choice).** Microsoft allows a program to send SCSI commands straight to the adapter's driver when no tape driver has claimed the device.
+   Linux has the same thing built in (`sg`). OpenLTO then does the few things a tape driver would: locking the drive, noticing it come and go, timeouts and error handling.
+   The drive stays under "Other devices" in Device Manager with a question mark, which is harmless.
+2. **HPE's driver (fallback).** HPE has a signed Windows driver for this drive. OpenLTO will work with it installed too, since HPE's StoreOpen and diagnostics may need it.
+3. **A driver of our own (not planned).** It could be written, but with Secure Boot on, Windows only loads drivers signed by Microsoft. That means a paid certificate and a submission for every release,
+   and a bug could crash the whole PC. It would add nothing OpenLTO needs, so it's only worth it if both options above fail.
+
+The adapter's own driver is still required.
+
+**Result (2026-12-23):** driverless works. The drive answered every command OpenLTO sent, and the adapter moves up to 1 MB at a time, so 512 KB blocks fit.
+Windows allows this for administrators only, so OpenLTO runs as one.
+
+## Screens
+
+**The bar:** beautiful, and easy to use without a manual.
+
+- The everyday jobs (back up a folder, find and restore a file) take a few obvious steps. Everything technical is one level deeper.
+- The window always says what's happening and what to do next, in plain English.
+- Every screen is looked at with real data, in light and dark, before it's called done.
+
+1. **Overview:** the running job, saved backups, the drive, tapes that need attention, and how many files are on two tapes.
+2. **Back up:** what, to which tape, and when.
+3. **Restore:** by backup or by tape, and what was picked.
+4. **Files:** every file on every tape, by folder, with previews.
+5. **Tapes:** the list, with each tape's condition and history.
+6. **Drive:** its health, and the tape in it.
+7. **Tools:** recovering old tapes, checking and testing, cleaning, freeing up disk space, and a report.
+8. **Activity:** everything OpenLTO has done.
+9. **Settings.**
+
+## Risks
+
+| Risk | Plan |
+|---|---|
+| The Thunderbolt link drops | The list of files is saved every 32 GB, and the next backup continues from there. |
+| Two programs use the drive or the data at once | OpenLTO says who has it, and stops |
+| The drive runs hot in the enclosure | OpenLTO watches the temperature and stops a job at the limit. Fans on the drive and the card help a lot |
+| Wearing out tapes in testing | Virtual tapes for nearly everything, and small tests on real ones |
+
+## Tapes from Uranium Backup
+
+Uranium Backup writes tapes in a format of its own, which isn't published. OpenLTO can list them and restore from them, and never writes to them. It was tried with real tapes from version 9.8.3, with up to 149,000 files on one tape.
+
+## Decisions
+
+1. **LTFS as the format.** The tapes stay readable without OpenLTO. It also means LTO-5 and newer only.
+2. **No tape driver.** Works, so neither HPE's driver nor one of our own is needed.
+3. **No helper and no background service.**
+4. **OpenLTO never deletes your files.** It only says which ones are safe on two tapes.
+5. **License: GPL 3.0.** HPE's LTFS source (LGPL 2.1) is only a reference, with no code copied.
+
+## Sources
+
+- HP LTO Ultrium 6 Technical Reference Manual, volumes [1](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol1_E1_D7/LTO6_Vol1_E1_D7.pdf), [3](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol3_E1_D20/LTO6_Vol3_E1_D20.pdf) (SCSI commands) and [4](https://docs.oracle.com/cd/E38452_01/en/LTO6_Vol4_E1/LTO6_Vol4_E1.pdf) (specifications)
+- [LTFS Format Specification 2.4](https://www.snia.org/sites/default/files/technical-work/ltfs/release/SNIA-LTFS-Format-2.4.0-TechPosition.pdf) (SNIA) and the [LTFS reference project](https://github.com/LinearTapeFileSystem/ltfs)
+- [Microsoft: SCSI pass-through](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddscsi/ni-ntddscsi-ioctl_scsi_pass_through_direct)

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenLTO
+GenericName=Tape Backup
+Comment=Back up to LTO tape and restore from it
+Exec=openlto-window
+Icon=com.openlto.app
+Terminal=false
+Categories=Utility;Archiving;
+Keywords=tape;backup;restore;LTO;LTFS;archive;
+StartupWMClass=openlto-window

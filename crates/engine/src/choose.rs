@@ -1,0 +1,430 @@
+//! What goes on the tape, what doesn't, and why not.
+
+use crate::{paths, Problem};
+use openlto_ltfs::{name, Time};
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, Metadata};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// What a person picked. An empty rule rules nothing out.
+#[derive(Debug, Clone, Default)]
+pub struct Choice {
+    /// Drives, folders and single files.
+    pub include: Vec<PathBuf>,
+    /// Unchecked folders and files. Something inside one of these can be in `include` again: the closest one counts.
+    pub leave_out: Vec<PathBuf>,
+    /// Folders with these names, wherever they are. `*` and `?` stand for anything and for any one character.
+    pub folder_names: Vec<String>,
+    /// File types, as in `.tmp`.
+    pub types: Vec<String>,
+    /// Files larger than this many bytes.
+    pub larger_than: Option<u64>,
+    /// Files that haven't changed since.
+    pub older_than: Option<Time>,
+    pub skip_hidden: bool,
+    pub skip_system: bool,
+}
+
+/// Why something was left out.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    Unchecked(PathBuf),
+    FolderName(String),
+    Type(String),
+    TooLarge,
+    TooOld,
+    Hidden,
+    System,
+    /// A link to something elsewhere. Following it could go round in circles or copy things twice.
+    Link,
+    /// Not on this disk. Reading it would download it first.
+    OnlyInCloud,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Why::Unchecked(p) => write!(f, "{}", p.display()),
+            Why::FolderName(n) => write!(f, "Folders named \"{n}\""),
+            Why::Type(t) => write!(f, "{t} files"),
+            Why::TooLarge => f.write_str("Files that are too large"),
+            Why::TooOld => f.write_str("Files that haven't changed for too long"),
+            Why::Hidden => f.write_str("Hidden files"),
+            Why::System => f.write_str("System files"),
+            Why::Link => f.write_str("Links to other places"),
+            Why::OnlyInCloud => f.write_str("Files that are only in the cloud"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Amount {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl Amount {
+    pub(crate) fn add(&mut self, bytes: u64) {
+        self.files += 1;
+        self.bytes += bytes;
+    }
+}
+
+/// A folder or file to be backed up.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub from: PathBuf,
+    /// Where it goes, under the backup's own folder.
+    pub to: Vec<String>,
+    pub dir: bool,
+    pub size: u64,
+    pub created: Option<Time>,
+    pub modified: Time,
+    pub read_only: bool,
+    /// For a drive or share itself: what its folder on tape was called on disk.
+    pub origin: Option<String>,
+    /// For a folder: names that were in it at the last backup and aren't anymore.
+    pub gone: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    /// Folders come before what's in them.
+    pub items: Vec<Item>,
+    pub total: Amount,
+    pub left_out: BTreeMap<Why, Amount>,
+    /// Every type among the chosen files, left out or not.
+    pub types: BTreeMap<String, Amount>,
+    /// Things that couldn't even be looked at.
+    pub problems: Vec<Problem>,
+    /// The backup this one continues. Then the items are only what's new or changed since.
+    pub base: Option<crate::Base>,
+    /// Whole drives and shares that are gone since then.
+    pub gone: Vec<String>,
+    /// Files that are the same as in that backup, so they aren't written again.
+    pub unchanged: Amount,
+    /// Files that were in that backup and don't exist anymore.
+    pub removed: Amount,
+    /// It would say nothing that backup doesn't.
+    pub nothing_new: bool,
+}
+
+impl Plan {
+    /// Goes through everything that was chosen. `stop` is asked now and then, since a large disk takes a while.
+    pub fn make(choice: &Choice, stop: &dyn Fn() -> bool) -> io::Result<Plan> {
+        let exact = |list: &[PathBuf]| list.iter().map(|p| paths::exact(p)).collect::<io::Result<Vec<_>>>();
+        let mut walk = Walk {
+            include: exact(&choice.include)?.into_iter().map(paths::as_on_disk).collect(),
+            leave_out: exact(&choice.leave_out)?,
+            choice,
+            types: choice.types.iter().map(|t| if t == NO_TYPE { t.clone() } else { format!(".{}", t.trim_start_matches(['*', '.']).to_lowercase()) }).collect(),
+            plan: Plan::default(),
+            made: HashSet::new(),
+            stop,
+        };
+        // A folder inside another chosen one is reached through that one.
+        let mut starts = walk.include.clone();
+        starts.sort();
+        starts.dedup();
+        for start in &starts {
+            if starts.iter().any(|o| o != start && below(start, o)) && !walk.leave_out.iter().any(|o| below(start, o)) {
+                continue;
+            }
+            if walk.plan.items.iter().any(|i| i.from == *start) {
+                continue;
+            }
+            walk.start(start)?;
+        }
+        walk.plan.tidy_names();
+        Ok(walk.plan)
+    }
+
+    /// Two names that differ on disk can be the same to LTFS, such as é written in two ways. Both files are kept, and one
+    /// gets a number.
+    fn tidy_names(&mut self) {
+        if self.items.iter().all(|i| i.to.last().is_none_or(|n| name::tidy(n) == *n)) {
+            return;
+        }
+        let mut taken: HashSet<Vec<String>> = HashSet::new();
+        for i in &mut self.items {
+            i.to.iter_mut().for_each(|n| *n = name::tidy(n));
+            if !i.dir {
+                let own = i.to.pop().unwrap_or_default();
+                let mut place = [&i.to[..], std::slice::from_ref(&own)].concat();
+                for n in 2.. {
+                    if !taken.contains(&place) {
+                        break;
+                    }
+                    place[i.to.len()] = paths::numbered(&own, n);
+                }
+                i.to = place;
+            }
+            taken.insert(i.to.clone());
+        }
+    }
+}
+
+/// Windows takes `A` and `a` for the same name.
+fn same(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a == b || cfg!(windows) && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+/// Whether `path` is `top` or somewhere in it.
+fn below(path: &Path, top: &Path) -> bool {
+    let mut p = path.components();
+    top.components().all(|t| p.next().is_some_and(|c| same(c.as_os_str(), t.as_os_str())))
+}
+
+/// `*` and `?`, ignoring case.
+fn fits(pattern: &str, name: &str) -> bool {
+    let (p, n): (Vec<char>, Vec<char>) = (pattern.to_lowercase().chars().collect(), name.to_lowercase().chars().collect());
+    let (mut i, mut j, mut star) = (0, 0, None);
+    while j < n.len() {
+        if i < p.len() && p[i] == '*' {
+            star = Some((i, j));
+            i += 1;
+        } else if i < p.len() && (p[i] == '?' || p[i] == n[j]) {
+            (i, j) = (i + 1, j + 1);
+        } else if let Some((at, from)) = star {
+            // Let the last star take one more character.
+            star = Some((at, from + 1));
+            (i, j) = (at + 1, from + 1);
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|&c| c == '*')
+}
+
+/// What `file_type` says about a name without one.
+pub const NO_TYPE: &str = "No type";
+
+/// `.jpg` for `Photo.JPG`, and "No type" for a name without one.
+pub fn file_type(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((before, t)) if !before.is_empty() && !t.is_empty() && !t.contains(' ') => format!(".{}", t.to_lowercase()),
+        _ => NO_TYPE.into(),
+    }
+}
+
+struct Walk<'a> {
+    include: Vec<PathBuf>,
+    leave_out: Vec<PathBuf>,
+    choice: &'a Choice,
+    types: Vec<String>,
+    plan: Plan,
+    /// The folders on tape so far.
+    made: HashSet<Vec<String>>,
+    stop: &'a dyn Fn() -> bool,
+}
+
+impl Walk<'_> {
+    fn problem(&mut self, path: &Path, what: impl Into<String>) {
+        self.plan.problems.push(Problem { path: paths::plain(path), what: what.into() });
+    }
+
+    /// Starts at something a person chose, after the folders on the way to it, which carry no files of their own.
+    fn start(&mut self, path: &Path) -> io::Result<()> {
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) => {
+                self.problem(path, e.to_string());
+                return Ok(());
+            }
+        };
+        let Some((to, origin)) = paths::on_tape(path) else {
+            self.problem(path, "This place can't be backed up");
+            return Ok(());
+        };
+        self.above(path, &to, &origin);
+        if meta.is_dir() {
+            let whole = (to.len() == 1).then_some(origin);
+            self.dir(path.into(), to.clone(), Some(&meta), whole);
+            self.folder(path, &to, None)
+        } else {
+            let name = to.last().cloned().unwrap_or_default();
+            self.file(path.into(), &name, to, &meta, None);
+            Ok(())
+        }
+    }
+
+    /// Adds the folders on the way to `to` that aren't there yet.
+    fn above(&mut self, path: &Path, to: &[String], origin: &str) {
+        for depth in 1..to.len() {
+            if self.made.contains(&to[..depth]) {
+                continue;
+            }
+            let from = path.ancestors().nth(to.len() - depth).unwrap_or(path).to_path_buf();
+            let meta = fs::metadata(&from).ok();
+            self.dir(from, to[..depth].to_vec(), meta.as_ref(), (depth == 1).then(|| origin.into()));
+        }
+    }
+
+    fn dir(&mut self, from: PathBuf, to: Vec<String>, meta: Option<&Metadata>, origin: Option<String>) {
+        let modified = meta.and_then(|m| m.modified().ok()).map_or_else(Time::now, Time::from);
+        let created = meta.and_then(|m| m.created().ok()).map(Time::from);
+        self.made.insert(to.clone());
+        self.plan.items.push(Item { from, to, dir: true, size: 0, created, modified, read_only: false, origin, gone: vec![] });
+    }
+
+    fn chosen_itself(&self, path: &Path) -> bool {
+        self.include.iter().any(|p| below(path, p) && below(p, path))
+    }
+
+    /// The closest thing above that was checked or unchecked decides.
+    fn unchecked(&self, path: &Path) -> Option<PathBuf> {
+        let depth = |list: &[PathBuf]| list.iter().filter(|p| below(path, p)).max_by_key(|p| p.components().count()).cloned();
+        let (yes, no) = (depth(&self.include), depth(&self.leave_out)?);
+        let deeper = yes.is_none_or(|y| y.components().count() < no.components().count());
+        deeper.then_some(no)
+    }
+
+    /// `out` is why everything in here is left out, if it is. It's still counted, so a person can see how much that is.
+    fn folder(&mut self, path: &Path, to: &[String], out: Option<&Why>) -> io::Result<()> {
+        if (self.stop)() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped"));
+        }
+        let entries = match fs::read_dir(path) {
+            Ok(e) => e,
+            Err(e) => {
+                if out.is_none() {
+                    self.problem(path, e.to_string());
+                }
+                return Ok(());
+            }
+        };
+        let mut entries: Vec<_> = entries.filter_map(|e| e.map_err(|e| self.problem(path, e.to_string())).ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let from = e.path();
+            let raw = e.file_name();
+            let Some(n) = raw.to_str() else {
+                self.problem(&from, "The name isn't valid text, so no other program could read it from the tape");
+                continue;
+            };
+            // On Windows this comes with the listing, so it costs nothing.
+            let meta = match e.metadata() {
+                Ok(m) => m,
+                Err(e) => {
+                    self.problem(&from, e.to_string());
+                    continue;
+                }
+            };
+            let mut place = to.to_vec();
+            place.push(n.into());
+            // Something checked by itself inside a folder that's left out.
+            let back = out.is_some() && self.chosen_itself(&from);
+            let why = if back { None } else { out.cloned() }.or_else(|| self.why_not(&from, n, &meta));
+            if back && why.is_none() {
+                self.above(&from, &place, "");
+            }
+            if meta.is_dir() && !meta.is_symlink() {
+                if let Some(problem) = name::problem(n).filter(|_| why.is_none()) {
+                    self.problem(&from, format!("The folder can't be stored: {problem}"));
+                    continue;
+                }
+                if why.is_none() {
+                    // The listing's date for a folder can be behind on Windows, so this asks the folder itself.
+                    let meta = fs::metadata(&from).unwrap_or(meta);
+                    self.dir(from.clone(), place.clone(), Some(&meta), None);
+                }
+                self.folder(&from, &place, why.as_ref())?;
+            } else {
+                self.file(from, n, place, &meta, why);
+            }
+        }
+        Ok(())
+    }
+
+    fn why_not(&self, path: &Path, name: &str, meta: &Metadata) -> Option<Why> {
+        if let Some(p) = self.unchecked(path) {
+            return Some(Why::Unchecked(paths::plain(&p)));
+        }
+        if meta.is_symlink() {
+            return Some(Why::Link);
+        }
+        // Somebody who checked exactly this wants it, whatever the rules say about its name.
+        if self.chosen_itself(path) {
+            return None;
+        }
+        let c = self.choice;
+        let (hidden, system, cloud) = marks(name, meta);
+        if c.skip_system && system {
+            return Some(Why::System);
+        }
+        if c.skip_hidden && hidden {
+            return Some(Why::Hidden);
+        }
+        if meta.is_dir() {
+            return c.folder_names.iter().find(|p| fits(p, name)).map(|p| Why::FolderName(p.clone()));
+        }
+        if cloud {
+            return Some(Why::OnlyInCloud);
+        }
+        let t = file_type(name);
+        if self.types.contains(&t) {
+            return Some(Why::Type(t));
+        }
+        if c.larger_than.is_some_and(|n| meta.len() > n) {
+            return Some(Why::TooLarge);
+        }
+        let old = c.older_than.is_some_and(|limit| meta.modified().is_ok_and(|m| Time::from(m) < limit));
+        old.then_some(Why::TooOld)
+    }
+
+    fn file(&mut self, from: PathBuf, name: &str, to: Vec<String>, meta: &Metadata, why: Option<Why>) {
+        if !meta.is_file() && !meta.is_symlink() {
+            // Sockets, pipes and devices have no contents to keep.
+            return;
+        }
+        let size = meta.len();
+        if !matches!(why, Some(Why::Unchecked(_) | Why::FolderName(_) | Why::Link)) {
+            self.plan.types.entry(file_type(name)).or_default().add(size);
+        }
+        if let Some(why) = why {
+            self.plan.left_out.entry(why).or_default().add(size);
+            return;
+        }
+        if let Some(problem) = name::problem(name) {
+            return self.problem(&from, format!("It can't be stored: {problem}"));
+        }
+        self.plan.total.add(size);
+        let modified = meta.modified().map_or_else(|_| Time::now(), Time::from);
+        let created = meta.created().ok().map(Time::from);
+        self.plan.items.push(Item { from, to, dir: false, size, created, modified, read_only: meta.permissions().readonly(), origin: None, gone: vec![] });
+    }
+}
+
+/// Hidden, system, and only in the cloud.
+#[cfg(windows)]
+fn marks(_: &str, meta: &Metadata) -> (bool, bool, bool) {
+    use std::os::windows::fs::MetadataExt as _;
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let a = meta.file_attributes();
+    (a & HIDDEN != 0, a & SYSTEM != 0, a & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0)
+}
+
+#[cfg(not(windows))]
+fn marks(name: &str, _: &Metadata) -> (bool, bool, bool) {
+    (name.starts_with('.'), false, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_and_types() {
+        for (p, n, yes) in [("node_modules", "Node_Modules", true), ("*.lrdata", "Main Previews.lrdata", true), ("*.lrdata", "lrdata", false), ("a*b*c", "aXbYbZc", true), ("a?c", "ac", false), ("*", "", true), ("", "x", false)] {
+            assert_eq!(fits(p, n), yes, "{p} {n}");
+        }
+        for (n, t) in [("A.JPG", ".jpg"), (".gitignore", "No type"), ("x.", "No type"), ("Mr. Smith", "No type"), ("a.tar.gz", ".gz")] {
+            assert_eq!(file_type(n), t);
+        }
+    }
+}

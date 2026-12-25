@@ -1,0 +1,14 @@
+OpenLTO for Linux
+
+From the .deb, everything is set up. With the .tar.gz, copy what's in its "usr"
+folder to /usr (or /usr/local for the programs), and then run:
+
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=scsi_generic --action=change
+
+That lets whoever is signed in at the computer use the tape drive.
+
+It needs WebKitGTK 4.1 and GTK 3. For the icon next to the clock, it also needs
+libayatana-appindicator3.
+
+openlto-window is the program, and openlto is for the command line.

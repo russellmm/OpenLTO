@@ -1,0 +1,11 @@
+target/
+dist/
+*.log
+*.vtape/
+probe-*.txt
+trial-*.txt
+trial-*.stop
+speed-*.txt
+speed-*.stop
+reference/
+target-lint/

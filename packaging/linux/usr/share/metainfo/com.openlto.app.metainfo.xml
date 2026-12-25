@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.openlto.app</id>
+  <name>OpenLTO</name>
+  <summary>Back up to LTO tape and restore from it</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>OpenLTO backs up folders to LTO tapes, checks them, and restores files. Its tapes use LTFS, the open standard, so other programs can read them too.</p>
+  </description>
+  <launchable type="desktop-id">com.openlto.app.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

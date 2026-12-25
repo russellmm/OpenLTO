@@ -1,0 +1,126 @@
+# OpenLTO
+
+**Back up to LTO tape, and get your files back, without the headaches.** OpenLTO is a backup and restore program for Windows and Linux. Pick your folders, pick a tape, and it does the rest. Then it reads everything back to make sure it's right.
+
+[![Watch the introduction](docs/pictures/video.png)](docs/OpenLTO-introduction.mp4)
+
+*Watch the introduction (about a minute and a half). The files, tapes and drive in the video and the pictures are made up.*
+
+![The Overview screen](docs/pictures/overview.png)
+
+## Why OpenLTO
+
+- **Your tapes stay readable without it.** OpenLTO writes LTFS, the open standard format. Your files are plain files in plain folders, and any LTFS program can open them.
+- **No tape driver to install.** OpenLTO talks to the drive directly, so an old or missing driver doesn't matter.
+- **"Verified" means verified.** Every file gets a SHA-256 checksum. A backup is only green after OpenLTO has read it back from the tape and compared it.
+- **It won't erase the wrong tape.** OpenLTO checks a tape's serial number right before writing, and only writes after what's already there. To erase a tape with files on it, you have to type its name.
+
+## What it can do
+
+### Back up
+
+![Choosing what to back up](docs/pictures/choose.png)
+
+- Choose drives, folders and single files. Leave out subfolders, folder names, file types, large files or old files.
+- See how much it is, and about how much tape it takes, before you start.
+- Run a backup again, and only new and changed files are added. A tape fills up over time, and can hold several different backups.
+- Continue on another tape when one is full. Each tape can still be read on its own.
+- Keep a second copy on another tape, and see at a glance which copy is behind.
+- Set a schedule, or have a backup start when you insert its tape.
+- Back up files that other programs have open, such as Lightroom catalogs (Windows).
+- Encrypt a tape with AES-256. The drive does the work, so it's just as fast.
+
+![A backup in progress](docs/pictures/backing-up.png)
+
+### Find and restore
+
+![The Files screen, with previews of photos](docs/pictures/files.png)
+
+- Look through every file on every tape, without putting a tape in. Search by name, type, tape or folder.
+- See small previews of your photos and videos. If the originals are gone, OpenLTO makes them from the tape while it checks it.
+- See which tapes a file is on, how many versions there are, and where you keep each tape.
+- Restore a whole backup, a folder or a single file, to where it was or somewhere else.
+
+![Choosing what to restore](docs/pictures/restore.png)
+
+### Look after your tapes and your drive
+
+![The list of tapes](docs/pictures/tapes.png)
+
+- Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and retry.
+- See how a tape does over the years, and get a warning when it's doing worse than usual.
+- Get a reminder when a tape hasn't been checked in a long time.
+- Watch the drive's temperature, errors and hours of use, and know when it needs cleaning.
+- Test a tape or the drive, and measure the speed.
+- Copy a tape to another one and verify it, even with only one drive. The files can wait in memory in between, so your SSD is spared.
+- Print labels and a list of what's on a tape.
+- Find out which files on your computer are verified on two tapes, so you can safely free up space. OpenLTO never deletes them itself.
+
+![How a tape has done over time](docs/pictures/health.png)
+
+| The drive and the tape in it | Tools | Light colors |
+|---|---|---|
+| ![The Drive screen](docs/pictures/drive.png) | ![The Tools screen](docs/pictures/tools.png) | ![The Overview screen in light colors](docs/pictures/light.png) |
+
+### Recover old tapes
+
+- Add any LTFS tape, from any program, and restore files from it.
+- Restore files from tapes written by **Uranium Backup** (tried with version 9.8.3), or copy such a tape to a regular LTFS tape.
+
+### Use it in Windows and Linux
+
+Settings shows how much space OpenLTO's own data takes, and lets you move it to another drive. If your computer runs both Windows and Linux, both can use the same data. A second OpenLTO can't open it at the same time, so nothing gets mixed up.
+
+## What you need
+
+- **An LTO-5 or newer drive.** LTFS needs tapes with two partitions, and those started with LTO-5.
+- **A SAS or Fibre Channel card for the drive,** with its normal Windows or Linux driver. The tape drive itself doesn't need one.
+- **Windows 10 or 11, or Linux** with WebKitGTK 4.1, such as Ubuntu 24.04 or newer.
+
+OpenLTO was built and tested with one drive, an **HP StoreEver LTO-6 Ultrium 6250** on an LSI SAS2308 card. Other LTO-5 and later drives use the same commands and should work, but nobody has tried them yet. Start with a tape you don't need.
+
+No drive yet? OpenLTO has practice tapes, which are folders on your computer that behave like real tapes.
+
+## Install
+
+There's nothing to download yet, so [build it yourself](#build-it-yourself) first.
+
+**Windows:** the program you built is also the setup file. Run `target\release\openlto-window.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file.
+
+**Linux (Ubuntu 24.04 or newer):** `tools/build-linux.sh` puts a `.deb` in the `dist` folder. Install it:
+
+```
+sudo apt install ./dist/openlto_1.0.4_amd64.deb
+```
+
+It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. For other systems, there's a `.tar.gz` with the same files and a short README.
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs). On Linux, you also need the [libraries for Tauri](https://v2.tauri.app/start/prerequisites/).
+
+```
+cargo build --release -p openlto-app
+```
+
+The program is `target/release/openlto-window` (`openlto-window.exe` on Windows, which is also the setup file). On Linux, `tools/build-linux.sh` makes the packages. To run the tests, which use pretend tapes and never touch a real drive:
+
+```
+cargo test --workspace
+```
+
+There's also a command line: `cargo run --release -p openlto-cli -- help`.
+
+## Good to know
+
+- **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, tried with 47,000 files. Two things have only been tried with pretend tapes so far: continuing on a second tape when one is full, and backups that go to two tapes. Keep another copy of anything important.
+- On Linux, OpenLTO has only been tried with practice tapes so far, not with a real drive. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
+- Permissions, links and extended attributes aren't saved yet, only files, folders and their dates.
+- OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
+- Tape encryption keys are yours to keep. If you lose a key, nobody can read the tapes that use it, so OpenLTO makes you save a copy before you can use it.
+
+[PLAN.md](PLAN.md) lists every feature and whether it's done, how OpenLTO is built, and what's next.
+
+## License
+
+OpenLTO is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license. OpenLTO comes without any warranty.

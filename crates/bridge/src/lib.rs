@@ -1,0 +1,131 @@
+//! The way to the tape drive.
+//!
+//! Windows only lets administrators send commands to the drive. OpenLTO's window runs as one and uses the drive directly,
+//! which is how its owner wants it. For the command line and for trying things out without those rights, there's also a
+//! helper, which has them and does one thing: it passes commands to the tape drive. It never opens a file, starts a program or touches any other device, except
+//! that it can ask an LSI SAS card how warm it is, with questions nobody else has a say in. Its [`Guard`] lets nothing
+//! change a tape that wasn't named when it was started. Files are read and written by the
+//! window and the command line, with their user's own rights.
+
+mod guard;
+#[cfg(windows)]
+mod pipe;
+pub mod wire;
+
+pub use guard::Guard;
+#[cfg(windows)]
+pub use pipe::{is_administrator, quit, serve};
+
+use openlto_scsi::{Completion, Data, Device, Error, Found, Result, Transport};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+/// A drive, reached directly or through the helper.
+pub enum Link {
+    Direct(Device),
+    #[cfg(windows)]
+    Helper(wire::Remote<std::fs::File>),
+}
+
+/// With `OPENLTO_SLOW` set to a number of seconds, every command that takes longer is written to the error output, with
+/// how long the drive had nothing to do before it.
+struct Slow {
+    over: Duration,
+    begun: Instant,
+    idle_since: Instant,
+}
+
+static SLOW: LazyLock<Option<Mutex<Slow>>> = LazyLock::new(|| {
+    let over = Duration::try_from_secs_f64(std::env::var("OPENLTO_SLOW").ok()?.parse().ok()?).ok()?;
+    Some(Mutex::new(Slow { over, begun: Instant::now(), idle_since: Instant::now() }))
+});
+
+impl Transport for Link {
+    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        let Some(slow) = &*SLOW else { return self.pass(cdb, data, timeout) };
+        let start = Instant::now();
+        let done = self.pass(cdb, data, timeout);
+        let mut s = slow.lock().unwrap_or_else(|e| e.into_inner());
+        let idle = start - s.idle_since;
+        if start.elapsed() > s.over || idle > s.over {
+            let args: String = cdb.iter().map(|b| format!("{b:02X}")).collect();
+            eprintln!("[{:6.1} s] {:5.1} s idle, then {:5.1} s: {} {args}", (start - s.begun).as_secs_f64(), idle.as_secs_f64(), start.elapsed().as_secs_f64(), openlto_scsi::opcode::name(cdb[0]));
+        }
+        s.idle_since = Instant::now();
+        done
+    }
+    fn max_transfer(&self) -> Option<usize> {
+        match self {
+            Link::Direct(d) => d.max_transfer(),
+            #[cfg(windows)]
+            Link::Helper(r) => r.max_transfer(),
+        }
+    }
+}
+
+impl Link {
+    fn pass(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        match self {
+            Link::Direct(d) => d.execute(cdb, data, timeout),
+            #[cfg(windows)]
+            Link::Helper(r) => r.execute(cdb, data, timeout),
+        }
+    }
+}
+
+/// The helper, if this program needs one and it's open.
+#[cfg(windows)]
+fn helper() -> Result<Option<wire::Remote<std::fs::File>>> {
+    static ADMINISTRATOR: LazyLock<bool> = LazyLock::new(pipe::is_administrator);
+    if *ADMINISTRATOR { Ok(None) } else { pipe::connect() }
+}
+
+/// The tape drives on this computer.
+pub fn discover() -> Result<Vec<Found>> {
+    #[cfg(windows)]
+    if let Some(mut r) = helper()? {
+        return r.list();
+    }
+    openlto_scsi::discover()
+}
+
+/// The tapes the helper may change, or nothing if there's no helper.
+pub fn allowed() -> Result<Option<Vec<String>>> {
+    #[cfg(windows)]
+    if let Some(mut r) = helper()? {
+        return r.allowed().map(Some);
+    }
+    Ok(None)
+}
+
+/// How warm the SAS cards are that a tape drive is connected to. Only on Windows, and only LSI's SAS2 cards.
+/// `in_use` says that this program is using the drive right now, so it won't answer.
+#[cfg(windows)]
+pub fn cards(in_use: bool) -> Result<openlto_scsi::Cards> {
+    match helper()? {
+        Some(mut r) => r.cards(),
+        None => openlto_scsi::card_temperatures(!in_use),
+    }
+}
+
+/// Opens a drive by its address from [`discover`].
+pub fn open(path: &str) -> Result<Link> {
+    #[cfg(windows)]
+    if let Some(mut r) = helper()? {
+        r.open(path)?;
+        return Ok(Link::Helper(r));
+    }
+    open_directly(path).map(Link::Direct)
+}
+
+fn open_directly(path: &str) -> Result<Device> {
+    let no = |why: String| Err(Error::Unsupported(why));
+    // Only addresses the system itself lists are used, so a typo can't reach some other device.
+    let Some(found) = openlto_scsi::discover()?.into_iter().find(|d| d.path == path) else {
+        return no(format!("{path} isn't a tape drive. \"openlto list\" shows the ones there are."));
+    };
+    if found.claimed {
+        return no("A tape driver is using this drive, and OpenLTO can't share it yet.".into());
+    }
+    Device::open(path)
+}
