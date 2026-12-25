@@ -174,7 +174,7 @@ fn empty_again(library: &Library, drive: &mut crate::real::AnyDrive, serial: &st
 }
 
 fn judge(t: &Tested, bytes: u64) -> (&'static str, &'static str) {
-    if grade(t) == Grade::Poor {
+    if grade(t, bytes * 2) == Grade::Poor {
         ("warn", "Passed, with many rewrites")
     } else if !t.warnings.is_empty() {
         ("warn", "Passed, with a warning")

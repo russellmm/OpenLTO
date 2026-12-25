@@ -1,7 +1,7 @@
 //! How each tape does over the years: what the drive counted during every backup, check, restore and test.
 
 use crate::library::{now, KnownTape, Library, Record, Tested};
-use crate::quality::{grade, Grade, PIECES};
+use crate::quality::{grade, too_often, Grade, PIECES};
 use openlto_drive::health::Wear;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -66,6 +66,8 @@ const SET: u64 = 2_472_960;
 const ENOUGH: u64 = 4_000_000_000;
 /// As much as the usual full test. That's more than twice along the whole tape, so what came before says nothing new.
 const LATELY: u64 = 45_000_000_000;
+/// How far to look back for whether the drive has to try again too often. It's so rare that it takes a lot of data to tell.
+const LONG: u64 = 1 << 40;
 /// Enough to have been along the whole tape at least once.
 const PLENTY: u64 = 20_000_000_000;
 const MOST: usize = 1000;
@@ -166,16 +168,31 @@ pub fn lately(points: &[Point]) -> Lately {
     }
     l.twice = (l.wrote > 0).then(|| twice / l.wrote as f64);
     l.corrections = (corrected > 0).then(|| corrections / corrected as f64);
+    let often = l.retries > 0 && (too_often(l.retries, l.wrote + l.read) || often_before(points));
     l.order = if l.failed > 0 {
         Some(Grade::Poor)
     } else if l.wrote >= ENOUGH {
-        Some(grade(&Tested { rewrites: l.twice.map(|t| t * PIECES), write_retries: Some(l.retries), ..Tested::default() }))
+        let now = grade(&Tested { rewrites: l.twice.map(|t| t * PIECES), write_retries: Some(l.retries), ..Tested::default() }, l.wrote + l.read);
+        Some(if often { now.max(Grade::Fair) } else { now })
     } else {
         // Reading alone can show that a tape has problems, but not that it's a good one to write to.
-        (l.retries > 0 && l.wrote + l.read >= ENOUGH).then_some(Grade::Fair)
+        (often && l.wrote + l.read >= ENOUGH).then_some(Grade::Fair)
     };
     l.grade = l.order.map(Grade::name);
     l
+}
+
+/// One time in each backup looks like chance, until there have been a few.
+fn often_before(points: &[Point]) -> bool {
+    let (mut tries, mut moved) = (0, 0);
+    for p in points.iter().rev() {
+        if moved >= LONG {
+            break;
+        }
+        tries += p.write_retries.unwrap_or(0) + p.read_tries();
+        moved += p.wrote + p.read;
+    }
+    too_often(tries, moved)
 }
 
 /// A real tape that OpenLTO knows enough about.
@@ -381,7 +398,14 @@ mod tests {
         all.sort_by(best_first);
         assert_eq!(all.iter().map(|l| (l.grade, l.corrections)).collect::<Vec<_>>(), [(Some("excellent"), Some(50.0)), (Some("excellent"), Some(180.0)), (Some("good"), Some(40.0)), (Some("fair"), Some(175.0)), (None, Some(1.0))]);
         // Only read: that can't show that it's good.
-        assert_eq!((lately(&[read(100, 0, 50.0)]).grade, lately(&[read(100, 1, 50.0)]).grade), (None, Some("fair")));
+        assert_eq!((lately(&[read(100, 0, 50.0)]).grade, lately(&[read(100, 3, 50.0)]).grade), (None, Some("fair")));
+        // One spot read again in a large backup is nothing to worry about, but it isn't perfect either.
+        let backup = |gb, tries| lately(&[Point { wrote: gb * GB, twice: Some(0.0), ..read(gb, tries, 52.0) }]);
+        assert_eq!([(114, 1), (114, 4), (4, 1)].map(|(gb, tries)| backup(gb, tries).grade), [Some("good"), Some("fair"), Some("fair")]);
+        // Unless it happens every time.
+        let each = |n| lately(&vec![Point { wrote: 60 * GB, twice: Some(0.0), ..read(60, 1, 52.0) }; n]).grade;
+        assert_eq!([1, 2, 6].map(each), [Some("good"), Some("good"), Some("fair")]);
+        assert_eq!((backup(114, 1).retries, lately(&[read(100, 1, 50.0)]).grade), (1, None));
     }
 
     #[test]
