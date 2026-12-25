@@ -21,15 +21,16 @@ def build():
             if 'say' in e: cap(e['say'])
             elif 'live' in e:
                 groups=[]
-                for s,f,step in e['live']:
-                    g='wait' if step not in('writing','checking') else step
+                for s,f,step,*done in e['live']:
+                    # Winding the tape back is a part of checking, and there's nothing to see.
+                    g='wait' if step not in('writing','checking') or step=='checking' and done==[0] else step
                     if not groups or groups[-1][0]!=g: groups.append((g,[]))
                     groups[-1][1].append((s,f'{folder}/{f}'))
                 for g,fr in groups:
                     if len(fr)>1: seg({'wait':1.1,'writing':7,'checking':5.5}[g],kind='live',frames=fr)
             else:
                 img=f"{folder}/{e['img']}"; img=BAD.get(e['img'],img)
-                seg(e['secs'],kind='ui',img=img,move=e.get('move'),zoom=e.get('zoom'))
+                seg(e['secs'],kind='ui',img=img,move=e.get('move'),still=e.get('still'),zoom=e.get('zoom'))
         if name=='a': seg(.01,kind='gap')
     caps[-1][1]=t
     seg(8.2,kind='more'); seg(5.2,kind='end')
@@ -73,7 +74,7 @@ def cards(kind,t,d):
         text(im,(W/2,520),'OpenLTO',font('seguisb',118),alpha=ease((t-.3)/.6)*out); text(im,(W/2,830),'Tape backup for Windows and Linux',font('segoeui',50),(226,212,236),ease((t-.8)/.7)*out)
     elif kind=='more':
         text(im,(W/2,170),'And there’s more',font('seguisb',72),alpha=ease(t/.5)*out)
-        L=['A second copy on another tape','Automatic backups on a schedule','Encryption, done by the drive','Files that other programs have open','Previews of your photos and videos','Copy a tape, even with one drive','Recover tapes from Uranium Backup','The same data in Windows and Linux']
+        L=['Backups that span several tapes','A second copy on another tape','Automatic backups on a schedule','Files that other programs have open','Previews of your photos and videos','Copy a tape, even with one drive','Recover tapes from Uranium Backup','The same data in Windows and Linux']
         for i,s in enumerate(L):
             q=t-.5-.32*i; a=ease(q/.45)*out; x,y=230+(i%2)*760,330+(i//2)*140+16*(1-soft(q/.5))
             if a<=0: continue
@@ -83,8 +84,8 @@ def cards(kind,t,d):
         text(im,(W/2,960),'Your tapes use LTFS, an open standard. Other LTFS programs can read them, too.',font('segoeui',36),(226,212,236),ease((t-3.4)/.6)*out)
     else:
         a=ease(t/.6)*ease((d-t)/1.1); g=logo(190); im.paste(g,(W//2-95,250),g.getchannel('A').point(lambda v:int(v*a)))
-        text(im,(W/2,560),'OpenLTO 1.0',font('seguisb',104),alpha=a); text(im,(W/2,672),'Back up to tape, and get your files back',font('segoeui',46),(226,212,236),ease((t-.4)/.6)*ease((d-t)/1.1))
-        text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up.',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
+        text(im,(W/2,560),'OpenLTO',font('seguisb',104),alpha=a); text(im,(W/2,672),'Back up to tape, and get your files back',font('segoeui',46),(226,212,236),ease((t-.4)/.6)*ease((d-t)/1.1))
+        text(im,(W/2,790),'Free, for Windows and Linux: github.com/russellmm/OpenLTO',font('segoeui',38),(255,255,255),ease((t-.7)/.6)*ease((d-t)/1.1)); text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up. It shows version 1.0.8.',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
     return im
 CUR=[(0,0),(0,17),(4,13.3),(6.8,19.6),(9.6,18.4),(6.9,12.2),(12.2,12.2)]
 def view(s,t):  # The part of the window that's shown: x, y and width in CSS pixels
@@ -108,7 +109,7 @@ def frame(n):
     # The mouse stays where it was last.
     pos=(760,420); start=pos; click=None
     for e in SEGS[:i]:
-        if e.get('move'): pos=tuple(e['move']); click=(e['t1'],pos)
+        if e.get('move'): pos=tuple(e['move']); click=None if e.get('still') else (e['t1'],pos)
     if s.get('move'):
         q=ease((t-s['t0'])/(s['t1']-s['t0']-.12)); m=s['move']; bend=math.sin(q*math.pi)*18; pos=(pos[0]+(m[0]-pos[0])*q+bend*.4,pos[1]+(m[1]-pos[1])*q-bend)
     d=ImageDraw.Draw(w,'RGBA'); X=lambda p:((p[0]-v[0])*k,(p[1]-v[1])*k)
