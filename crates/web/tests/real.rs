@@ -32,6 +32,6 @@ fn the_real_one() {
     println!("a model that needs permission: {}", net.list(&format!("{SITE}meta-llama/Llama-3.1-8B"), &|| false).unwrap_err());
     println!("one that isn't there: {}", net.list(&format!("{SITE}HuggingFaceTB/nothing-like-this"), &|| false).unwrap_err());
     println!("a dataset: {:?}", net.list(&format!("{SITE}datasets/rajpurkar/squad"), &|| false).unwrap().files.iter().map(|f| (&f.path, f.size)).collect::<Vec<_>>());
-    let (f, page) = net.look("https://www.rust-lang.org/", Sum::Unknown).map_or_else(|e| panic!("{e}"), |x| x);
+    let (f, page) = net.look("https://www.rust-lang.org/", Sum::Unknown).unwrap_or_else(|e| panic!("{e}"));
     println!("a page: {} {} {page}", f.path, f.size);
 }

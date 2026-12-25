@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.1.0):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.1.1):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -42,7 +42,7 @@
 | Stop at any point and keep what's finished | Done | |
 | After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
 | Network folders | Partly | As drives that the system has connected, not by address with a password |
-| Files from the internet, straight to the tape: models and datasets on Hugging Face, and links to single files | Done | Since 1.1.0. Downloaded into memory and compared with their checksums there. A real tape: one model of 272 MB from Hugging Face, restored, and every file's checksum compared with Hugging Face's (2026-12-25). Not tried with files larger than the memory on a real tape |
+| Files from the internet, straight to the tape: models and datasets on Hugging Face, and links to single files | Done | Since 1.1.0. Downloaded into memory and compared with their checksums there. A real tape: one model of 272 MB from Hugging Face, restored, and every file's checksum compared with Hugging Face's (2026-12-25). Since 1.1.1, the tape starts as soon as the download can stay ahead of it. Not tried with a single file larger than the memory on a real tape |
 | Folders on other websites, and links that need a password | Not yet | |
 | Split a file that's larger than a tape | Not yet | |
 | Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept. Links that another program put on a tape are restored on Linux, if they stay in the folder you restore to |
@@ -129,7 +129,9 @@ Tests with a real drive and real tapes:
 - [x] A backup of 11.5 GB with 1.0.8, verified, and 5 GB of it restored and compared (2026-12-24).
 - [x] A model straight from Hugging Face to a real tape, restored and compared (2026-12-25).
 - [x] Two models in one backup, 65 GB, verified. Nothing of them was written to a disk (2026-12-25).
-- [ ] Files that are larger than the memory for downloads, and a slow connection, on a real tape.
+- [x] A model of 114 GB, more than fits in the memory for downloads, verified. Nothing of it was written to a disk (2026-12-25).
+- [ ] A single file that's larger than the memory for downloads, and a slow connection, on a real tape.
+- [ ] The earlier start of 1.1.1 with a quick connection, on a real tape.
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.

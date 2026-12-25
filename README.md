@@ -46,7 +46,7 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 - Add models and datasets from [Hugging Face](https://huggingface.co): search by name or paste a link. They show up among your folders, and you can uncheck the files you don't need.
 - Add any other file you have a link to, such as a disc image.
 - Files are downloaded into memory and compared with their checksums there. Only then do they go to the tape. Hugging Face has a checksum for every file. For other links, paste one in if the website lists it.
-- The tape doesn't have to wait for a slow connection: OpenLTO fills up memory first, and then writes at full speed. You choose how much memory it may use.
+- The tape starts as soon as your connection can keep up with it. If your connection is slower, OpenLTO fills up memory first, so the tape doesn't stop and start all the time. You choose how much memory it may use.
 - If the connection breaks, the download picks up where it stopped.
 - Run the backup again, and only new and changed files are downloaded.
 - For models that need permission, enter your Hugging Face token in Settings. It's only sent to Hugging Face.
@@ -149,7 +149,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 - **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
 - On Linux, OpenLTO has only been tried with practice tapes so far, not with a real drive. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
-- Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with models of up to 65 GB in one backup. Files larger than the memory for downloads are still to come.
+- Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with a model of 114 GB, more than fits in the memory for downloads. A single file larger than that memory is still to come.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
 - Tape encryption keys are yours to keep. If you lose a key, nobody can read the tapes that use it, so OpenLTO makes you save a copy before you can use it.
 

@@ -519,6 +519,11 @@ fn need_a_look(n: u64) -> String {
     format!("{} had {}", files(n), if n == 1 { "a problem" } else { "problems" })
 }
 
+/// How fast a tape takes data at most, in bytes per second. A bit more than LTO-6 is made for, for what the drive can compress.
+fn tape_speed(capacity: u64) -> u64 {
+    if (1..4_000_000_000_000).contains(&capacity) { 180_000_000 } else { 400_000_000 }
+}
+
 /// What the drive has counted so far. Practice tapes have nothing to count.
 fn counted(tape: &KnownTape, drive: &mut AnyDrive) -> Counters {
     if tape.real { health::counters(drive) } else { Counters::default() }
@@ -610,7 +615,7 @@ impl Backup {
             }
             watch.wind(library.fill(tape), needs / known.capacity.max(1) as f64, plan.total.bytes);
             // Gone again when this part of the backup is.
-            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), web_buffer: library.online.memory(), ..self.job.clone() };
+            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), web_buffer: library.online.memory(), tape_speed: tape_speed(known.capacity), ..self.job.clone() };
             let before = counted(&known, &mut drive);
             let out = {
                 let (mut w, _) = Writer::begin(&mut drive, tape).map_err(say)?;

@@ -37,6 +37,8 @@ pub struct Job {
     pub web_buffer: u64,
     /// How long to keep trying while nothing at all comes through from the internet.
     pub web_patience: Duration,
+    /// How fast the tape takes data at most, in bytes per second. If the download is quicker, it doesn't have to wait long.
+    pub tape_speed: u64,
     /// The list of files is saved each time this many bytes were written, so that a lost connection costs no more than
     /// that. Each time takes a few seconds, because the tape stops.
     pub save_every: u64,
@@ -52,7 +54,7 @@ pub struct Job {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { name: "Backup".into(), buffer: 1 << 30, web_buffer: 4 << 30, web_patience: Duration::from_secs(600), save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
+        Job { name: "Backup".into(), buffer: 1 << 30, web_buffer: 4 << 30, web_patience: Duration::from_secs(600), tape_speed: 180_000_000, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
     }
 }
 
@@ -138,7 +140,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     let queue = Queue::new(files, job.buffer, job.frozen.as_deref());
     let online: Vec<_> = plan.items.iter().filter_map(|i| i.web.as_deref()).collect();
     let any_online = !online.is_empty();
-    let downloads = Downloads::new(online, plan.web.as_deref(), job.web_buffer, job.web_patience);
+    let downloads = Downloads::new(online, plan.web.as_deref(), job.web_buffer, job.web_patience, job.tape_speed);
     let mut progress = Progress { all_files: plan.total.files, all_bytes: plan.total.bytes, to_fetch: plan.items.iter().filter(|i| i.web.is_some()).map(|i| i.size).sum(), ..Progress::default() };
     let result = std::thread::scope(|scope| {
         for _ in 0..READERS {
