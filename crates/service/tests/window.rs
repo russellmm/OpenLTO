@@ -111,7 +111,7 @@ impl Bench {
 #[cfg(windows)]
 #[test]
 fn a_folder_that_was_left_out_is_added_by_the_next_backup() {
-    let b = Bench::new("later");
+    let b = Bench::new("left-out");
     let mark = |what: &[&str]| assert!(std::process::Command::new("attrib").args(what).arg(b.at("in/sub").replace('/', "\\")).status().unwrap().success());
     let (tape, wanted) = (b.tape("First"), json!({ "include": [b.at("in")], "skip_system": true }));
     mark(&["+s", "+h"]);
