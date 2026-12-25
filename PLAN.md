@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-24, version 1.0.6):** every planned feature for 1.0 is built. Backups, checks, restores, encryption and copying a tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but nobody has tried a real drive with it yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-24, version 1.0.7):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -91,7 +91,7 @@
 | Temperature, errors, hours of use and the drive's warnings in plain English | Done | |
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
-| Quick check, full test with speeds, and a report to save | Done | |
+| Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
 | Temperature of the SAS card | Windows | LSI SAS2 cards |
 | Stops a job if the drive gets too hot | Done | |
 | More than one drive | Not yet | |

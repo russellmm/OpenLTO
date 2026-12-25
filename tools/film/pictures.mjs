@@ -1,17 +1,19 @@
 import { open, sleep } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = 'F:/Claude/OpenLTO/docs/pictures';
-const stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
+// node pictures.mjs after drive health: only these.
+const only = process.argv.slice(3), stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
 async function after() {
   copy(r + '/B-shown2', `${r}/pic-${stamp}-b`);
   const p = await open({ data: `${r}/pic-${stamp}-b`, tape: r + '/tape1', dsf: 1.5, port: 8796 });
-  const s = async (n, code, ms = 700) => { await p.js(code); await sleep(ms); await p.shot(`${out}/${n}.png`); console.log(n); };
+  const s = async (n, code, ms = 700) => { if (only.length && !only.includes(n)) return; await p.js(code); await sleep(ms); await p.shot(`${out}/${n}.png`); console.log(n); };
   await sleep(3500);
   await s('overview', `go('overview')`);
   await s('files', `view.pictures = true; go('files'); await pause(2500); await narrow({ type: 'Photos', text: '.jpg' }); await pause(5000); const b = $$('.pictures button').find(b => b.textContent.includes('IMG_2119')); b.click(); await pause(900)`, 1500);
   await s('tapes', `go('tapes'); CLICKS.tape('DM23110582')`);
   await s('health', `healthDialog('DM19020077')`);
   await s('drive', `$('#dialog').close(); go('drive'); await pause(500)`);
-  await s('tools', `go('tools')`);
+  await s('tools', `$('#dialog').close(); go('tools')`);
+  await s('compare', `$('#dialog').close(); go('tools'); await pause(500); $('[data-key=compare]').scrollIntoView({ block: 'center' })`);
   await s('restore', `go('restore'); await pause(900); const b = backups[0]; view.group = b.job; await openPlace(b.tape, b.path); await openPlace(b.tape, b.path + '/M/Photos/2026/Iceland'); shown.entries.filter(e => !e.file || /62(10|13|16)\\.jpg/.test(e.name)).slice(0, 4).forEach(e => restoreToo(b.tape, e)); draw()`);
   await s('light', `await set({ theme: 'light' }); go('overview')`);
   await p.close();

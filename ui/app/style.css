@@ -83,7 +83,7 @@ dialog{border:0;border-radius:16px;background:var(--card);color:var(--ink);paddi
 dialog p{margin:10px 0 14px}dialog .row{margin-top:18px;justify-content:end}
 @media(max-width:1180px){.browse{grid-template-columns:210px minmax(0,1fr)}.browse>:last-child{grid-column:2}}
 @media(max-width:1020px){.two{grid-template-columns:minmax(0,1fr)}.field{grid-template-columns:minmax(0,1fr) 270px}}
-@media(max-width:1280px){.wide{display:none}}
+@media(max-width:1280px){.spare{display:none}}
 @media(max-width:820px){#app{grid-template-columns:60px 1fr}nav{padding:14px 8px}nav span,nav .now{display:none}.logo{padding:0 8px 12px}.field{grid-template-columns:minmax(0,1fr);padding:22px 18px}.field h1{font-size:28px}.reels{max-width:340px}.page{padding:20px 18px 0}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts div,.facts div:first-child{padding:11px 18px}.facts div:nth-child(n+3){border-top:1px solid var(--line)}.hide{display:none}.browse,#detail{grid-template-columns:minmax(0,1fr)}.browse>:last-child{grid-column:1}}
 /* only in the real window */
 .bar.busy i{width:28%;animation:slide 1.6s ease-in-out infinite alternate}@keyframes slide{from{margin-left:0}to{margin-left:72%}}

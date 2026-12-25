@@ -58,6 +58,8 @@
 
 ![How a tape has done over time](docs/pictures/health.png)
 
+![All tapes, with the best one at the top](docs/pictures/compare.png)
+
 | The drive and the tape in it | Tools | Light colors |
 |---|---|---|
 | ![The Drive screen](docs/pictures/drive.png) | ![The Tools screen](docs/pictures/tools.png) | ![The Overview screen in light colors](docs/pictures/light.png) |
@@ -107,6 +109,13 @@ The program is `target/release/openlto-window` (`openlto-window.exe` on Windows)
 
 ```
 cargo test --workspace
+```
+
+To check on Windows that every screen shows up at different window sizes:
+
+```
+cargo build --release -p openlto-service --example window-server
+node tools/check-screens.mjs
 ```
 
 There's also a command line: `cargo run --release -p openlto-cli -- help`.
