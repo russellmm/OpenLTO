@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-24, version 1.0.8):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.0.8):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -37,7 +37,7 @@
 | Continue on another tape when one is full | Done | Two real tapes: 47,325 files, 11.5 GB, with a first tape that only seemed full. OpenLTO keeps enough of each tape free for its list of files, and if a tape still ends too soon, the last files go on the next one (1.0.8). Not tried with a tape that's really full |
 | Files that other programs have open | Windows | A Windows snapshot. Not tried with Lightroom or Outlook |
 | Schedules, "when I insert its tape", and catching up on missed ones | Done | Not tried with a real tape being inserted |
-| Encryption (AES-256, done by the drive) | Done | A key can't be used before there's a saved copy of it |
+| Encryption (AES-256, done by the drive) | Done | A key can't be used before there's a saved copy of it. It can be saved as a file or printed (printing since 1.0.8) |
 | Stop at any point and keep what's finished | Done | |
 | After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
 | Network folders | Partly | As drives that the system has connected, not by address with a password |
@@ -62,7 +62,7 @@
 | Says which tapes are needed, and asks for them | Done | |
 | Read LTFS tapes from any program | Done | |
 | Restore from tapes written by Uranium Backup | Done | Tried with version 9.8.3 |
-| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types |
+| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types. On Windows, a process without administrator rights makes them (1.0.8) |
 | Check every file on a tape without restoring | Done | |
 | Get files back from a damaged tape, or one without a list of files | Partly | Uses the second list on the tape, and passes over damaged files |
 | Use a tape as a drive letter or folder | Not planned | |
@@ -122,6 +122,7 @@ Tests with a real drive and real tapes:
 
 - [x] Copy a real tape to another one, and restore from the copy (2026-12-24).
 - [x] Continue a backup on a second real tape, restore it from both, and restore a folder from the first one alone (2026-12-24). The first tape only seemed full: `PRETEND_FULL_AFTER` in `crates/service/examples/window-server.rs`.
+- [x] A backup of 11.5 GB with 1.0.8, verified, and 5 GB of it restored and compared (2026-12-24).
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
@@ -156,7 +157,8 @@ These are requirements, each with its own automatic test.
 6. **A skipped or unreadable file is never hidden:** the result says how many files had problems, and each one is listed.
 7. **The tape is the truth, the catalog is a copy.** Losing the PC loses no backups.
 8. **A lost encryption key means lost data**, so the key backup can't be skipped.
-9. **No job writes with a drive that needs cleaning now**, or with a cleaning cartridge inside. Every job passes this check first.
+9. **A tape can't make OpenLTO write outside the folders it should**, whatever its files, links or serial number say.
+10. **No job writes with a drive that needs cleaning now**, or with a cleaning cartridge inside. Every job passes this check first.
 
 ## How it's built
 
@@ -169,7 +171,7 @@ These are requirements, each with its own automatic test.
 | Part | Choice | Why |
 |---|---|---|
 | Interface | Tauri v2 with plain HTML, CSS and JavaScript | One interface for both systems |
-| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service |
+| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights |
 | Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
@@ -238,7 +240,7 @@ Uranium Backup writes tapes in a format of its own, which isn't published. OpenL
 
 1. **LTFS as the format.** The tapes stay readable without OpenLTO. It also means LTO-5 and newer only.
 2. **No tape driver.** Works, so neither HPE's driver nor one of our own is needed.
-3. **No helper and no background service.**
+3. **No helper to install or start, and no background service.**
 4. **OpenLTO never deletes your files.** It only says which ones are safe on two tapes.
 5. **License: GPL 3.0.** HPE's LTFS source (LGPL 2.1) is only a reference, with no code copied.
 

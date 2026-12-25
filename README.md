@@ -24,11 +24,11 @@
 - Choose drives, folders and single files. Leave out subfolders, folder names, file types, large files or old files.
 - See how much it is, and about how much tape it takes, before you start.
 - Run a backup again, and only new and changed files are added. A tape fills up over time, and can hold several different backups.
-- Continue on another tape when one is full. Each tape can still be read on its own.
+- Continue on another tape when one is full. OpenLTO keeps enough of each tape free for its list of files, so each one can still be read on its own.
 - Keep a second copy on another tape, and see at a glance which copy is behind.
 - Set a schedule, or have a backup start when you insert its tape.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
-- Encrypt a tape with AES-256. The drive does the work, so it's just as fast.
+- Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.
 
 ![A backup in progress](docs/pictures/backing-up.png)
 
@@ -48,6 +48,7 @@
 ![The list of tapes](docs/pictures/tapes.png)
 
 - Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and retry. Every backup, check, restore and test counts, without any extra work for the drive.
+- Compare all your tapes, with the best one at the top. A tape you remove from your list stays there under its serial number.
 - See how a tape does over the years, and get a warning when it's doing worse than usual.
 - Get a reminder when a tape hasn't been checked in a long time.
 - Watch the drive's temperature, errors and hours of use, and know when it needs cleaning.
@@ -87,7 +88,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 **[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
@@ -111,7 +112,7 @@ The program is `target/release/openlto-window` (`openlto-window.exe` on Windows)
 cargo test --workspace
 ```
 
-To check on Windows that every screen shows up at different window sizes:
+To check the window on Windows (that every screen shows up at different sizes, and that things that once went wrong still work):
 
 ```
 cargo build --release -p openlto-service --example window-server
@@ -125,7 +126,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 
 - **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
 - On Linux, OpenLTO has only been tried with practice tapes so far, not with a real drive. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
-- Permissions, links and extended attributes aren't saved yet, only files, folders and their dates.
+- Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
 - Tape encryption keys are yours to keep. If you lose a key, nobody can read the tapes that use it, so OpenLTO makes you save a copy before you can use it.
 
