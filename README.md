@@ -28,6 +28,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 - Keep a second copy on another tape, and see at a glance which copy is behind.
 - Verify a backup right away, or write it today and check the tape another day.
 - Set a schedule, or have a backup start when you insert its tape.
+- See at a glance which backups need attention, and when the next one runs.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.
 
@@ -76,7 +77,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 
 ### Use it in Windows and Linux
 
-Settings shows how much space OpenLTO's own data takes, and lets you move it to another drive. If your computer runs both Windows and Linux, both can use the same data. A second OpenLTO can't open it at the same time, so nothing gets mixed up.
+Settings shows how much space OpenLTO's own data takes (about 300 MB for a million files on tape), and lets you move it to another drive. If your computer runs both Windows and Linux, both can use the same data. Keep OpenLTO up to date on both: an older version doesn't open what a newer one wrote. A second OpenLTO can't open it at the same time, so nothing gets mixed up.
 
 ## What you need
 

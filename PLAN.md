@@ -29,6 +29,7 @@
 | Estimate before starting: size, and how much tape it takes | Done | |
 | Incremental backups: only what's new or changed, and a tape fills up over time | Done | |
 | Several backups on one tape | Done | |
+| Saved backups, to run again, change or remove | Done | On the Back up screen since 1.0.16. One whose tape was erased since says so (1.0.15) |
 | Verify after writing, or on another day | Done | A backup on several tapes is green once each of them was checked (1.0.13) |
 | Large memory buffer, so the tape keeps moving | Done | |
 | Many small files, packed together on tape | Done | 47,000 files in about half a minute |
