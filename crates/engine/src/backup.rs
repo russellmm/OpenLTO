@@ -376,6 +376,8 @@ pub fn check_and_look<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folde
     let files = files_in(volume, folder)?;
     let mut done = Checked::default();
     let mut progress = Progress { all_files: files.len() as u64, all_bytes: files.iter().map(|(_, f)| f.length).sum(), ..Progress::default() };
+    // The tape may wind for a minute before the first file comes.
+    watch.progress(&progress);
     let mut reader = Reader::new(drive, volume);
     for (path, file) in files {
         if watch.stop() {

@@ -226,13 +226,7 @@ impl Planner {
         // One that's still running comes later, even if the one after it is done. That doesn't happen now, since they take turns.
         for r in fresh {
             s.told = Some(r.id);
-            let what = match r.kind.as_str() {
-                "test" => format!("The test of \"{}\"", r.tape_name),
-                "check" => format!("The check of \"{}\"", r.tape_name),
-                "copy" => format!("The copy of \"{}\"", r.name),
-                "restore" => "Your restore".into(),
-                _ => r.name.clone(),
-            };
+            let what = called(&r.kind, &r.name, &r.tape_name);
             let title = match r.result.as_str() {
                 "good" => format!("{what} is done"),
                 "warn" => format!("{what} finished, but with a warning"),
@@ -241,7 +235,7 @@ impl Planner {
             let on = if r.kind == "backup" { format!(" on \"{}\"", r.tape_name) } else { String::new() };
             s.news.push(News { title, text: format!("{}{on}.", r.text.trim_end_matches('.')) });
         }
-        let need = self.running.now().and_then(|n| n.need.map(|need| (n.name, need)));
+        let need = self.running.now().and_then(|n| n.need.map(|need| (called(&n.kind, &n.name, &n.tape_name), need)));
         let asked = need.as_ref().map(|(_, n)| format!("{} {}", n.tape, n.another));
         if asked != s.asked {
             if let Some((name, n)) = &need {
@@ -256,10 +250,27 @@ impl Planner {
     }
 }
 
+/// What a message calls a job. A restore's own name is that of a folder on the tape.
+fn called(kind: &str, name: &str, tape: &str) -> String {
+    match kind {
+        "test" => format!("The test of \"{tape}\""),
+        "check" => format!("The check of \"{tape}\""),
+        "copy" => format!("The copy of \"{name}\""),
+        "restore" => "Your restore".into(),
+        _ => name.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use openlto_engine::now::midnight;
+
+    #[test]
+    fn a_restore_is_not_called_by_its_folder() {
+        assert_eq!(called("restore", "2026-12-24 19.52.36, incremental", "Home"), "Your restore");
+        assert_eq!(called("backup", "Photos", "Home"), "Photos");
+    }
 
     #[test]
     fn times() {

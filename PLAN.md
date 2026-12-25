@@ -33,7 +33,7 @@
 | Many small files, packed together on tape | Done | 47,000 files in about half a minute |
 | Quick small backups | Done | Two trips along the tape instead of four (1.0.3) |
 | Two copies on two sets of tapes | Done | Not tried with two real tapes in one backup |
-| Continue on another tape when one is full | Done | Only tried with practice and pretend tapes |
+| Continue on another tape when one is full | Done | Two real tapes: 47,325 files, 11.5 GB, with a first tape that only seemed full. Not tried with a tape that's really full |
 | Files that other programs have open | Windows | A Windows snapshot. Not tried with Lightroom or Outlook |
 | Schedules, "when I insert its tape", and catching up on missed ones | Done | Not tried with a real tape being inserted |
 | Encryption (AES-256, done by the drive) | Done | A key can't be used before there's a saved copy of it |
@@ -119,8 +119,9 @@
 Tests with a real drive and real tapes:
 
 - [x] Copy a real tape to another one, and restore from the copy (2026-12-24).
-- [ ] A backup that goes to two real tapes.
-- [ ] Fill a whole real tape and continue on a second one.
+- [x] Continue a backup on a second real tape, restore it from both, and restore a folder from the first one alone (2026-12-24). The first tape only seemed full: `PRETEND_FULL_AFTER` in `crates/service/examples/window-server.rs`.
+- [ ] Two copies of a backup on two real tapes.
+- [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
 - [ ] The real drive under Linux, started directly and not in WSL. The same tape should work on both systems.
 - [ ] Schedules with a real tape, and open files with Lightroom.

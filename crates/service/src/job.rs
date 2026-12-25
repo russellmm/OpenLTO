@@ -338,6 +338,8 @@ impl Reporter {
 impl Watch for Reporter {
     fn step(&mut self, what: &str) {
         self.trail.clear();
+        // The first numbers of a step count, however soon they come.
+        self.last = Instant::now().checked_sub(Self::EVERY).unwrap_or(self.last);
         self.checking = what == "Checking" && matches!(self.record.kind.as_str(), "backup" | "copy");
         let step = match what {
             "Writing" => "writing",

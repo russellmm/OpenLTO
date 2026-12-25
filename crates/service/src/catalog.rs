@@ -372,7 +372,11 @@ impl Catalog {
     }
 
     fn look(&self, wish: &Wish, library: &Library) -> Done<Value> {
+        // From before looking. An update that ends in the meantime isn't in this answer, so the screen has to ask again.
+        let busy = self.busy();
         let db = self.open()?;
+        // All of it from one moment. Otherwise the folders could be from before an update, and the totals from after it.
+        let db = db.unchecked_transaction()?;
         let mut crumbs = vec![];
         let mut at = wish.folder;
         while let Some((parent, name)) = db.query_row("SELECT parent, name FROM folders WHERE id = ?", [at], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).optional()? {
@@ -428,7 +432,7 @@ impl Catalog {
         let tapes = library.tape_names();
         let read: HashSet<String> = db.prepare("SELECT serial FROM tapes WHERE volume <> ''")?.query_map([], |r| r.get(0))?.collect::<Done<_>>()?;
         let unread: Vec<&String> = tapes.iter().filter(|(serial, _)| !read.contains(*serial)).map(|(_, name)| name).collect();
-        Ok(json!({ "unread": unread, "busy": self.busy(), "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "picked": picked, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
+        Ok(json!({ "unread": unread, "busy": busy, "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "picked": picked, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
     }
 
     /// Checks or unchecks files, and says what's picked then.

@@ -113,7 +113,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 
 ## Good to know
 
-- **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, tried with 47,000 files. Two things have only been tried with pretend tapes so far: continuing on a second tape when one is full, and backups that go to two tapes. Keep another copy of anything important.
+- **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
 - On Linux, OpenLTO has only been tried with practice tapes so far, not with a real drive. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
