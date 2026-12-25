@@ -8,6 +8,7 @@
   <description>
     <p>OpenLTO backs up folders to LTO tapes, checks them, and restores files. Its tapes use LTFS, the open standard, so other programs can read them too.</p>
   </description>
+  <url type="homepage">https://github.com/russellmm/OpenLTO</url>
   <launchable type="desktop-id">com.openlto.app.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>

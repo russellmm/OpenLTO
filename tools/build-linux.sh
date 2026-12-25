@@ -5,11 +5,15 @@
 set -euo pipefail
 source "$HOME/.cargo/env" 2>/dev/null || true
 here="$(cd "$(dirname "$0")/.." && pwd)"
-copy="$HOME/openlto-build"
+# Outside the home folder, because Tauri puts the name of the folder in the program.
+copy="/var/tmp/openlto-build"
 mkdir -p "$copy" "$here/dist"
 rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
-nice -n 19 cargo build --release -p openlto-app -p openlto-cli
+# Folder names from this computer stay out of the programs.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=home"$'\x1f'"--remap-path-prefix=$copy=openlto"
+nice -n 19 cargo build --release --locked -p openlto-app -p openlto-cli
+if grep -aqF "$HOME/" target/release/openlto-window target/release/openlto; then echo "The programs still have your home folder in them." >&2; exit 1; fi
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 
 work="$(mktemp -d)"
@@ -19,6 +23,7 @@ install -Dm755 target/release/openlto-window "$root/usr/bin/openlto-window"
 install -Dm755 target/release/openlto "$root/usr/bin/openlto"
 cp -r --no-preserve=mode packaging/linux/usr "$root/"
 install -Dm644 LICENSE "$root/usr/share/doc/openlto/copyright"
+python3 tools/licenses.py x86_64-unknown-linux-gnu "$root/usr/share/doc/openlto/LICENSES-OF-LIBRARIES.txt"
 install -Dm644 crates/app/icons/icon.png "$root/usr/share/icons/hicolor/256x256/apps/com.openlto.app.png"
 sed -i "s/@VERSION@/$version/;s/@DATE@/$(date +%F)/" "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"
 if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$root/usr/share/applications/com.openlto.app.desktop"; fi
@@ -36,6 +41,7 @@ Package: openlto
 Version: $version
 Architecture: amd64
 Maintainer: OpenLTO <openlto@localhost>
+Homepage: https://github.com/russellmm/OpenLTO
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $needs, libayatana-appindicator3-1
 Recommends: libnotify-bin

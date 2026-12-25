@@ -83,14 +83,14 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 ## Install
 
-There's nothing to download yet, so [build it yourself](#build-it-yourself) first.
+**[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** make a copy of `target\release\openlto-window.exe`, name it `OpenLTO-Setup.exe`, run it and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file.
+**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
-**Linux (Ubuntu 24.04 or newer):** `tools/build-linux.sh` puts a `.deb` in the `dist` folder. Install it:
+**Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
 ```
-sudo apt install ./dist/openlto_1.0.4_amd64.deb
+sudo apt install ./openlto_1.0.4_amd64.deb
 ```
 
 It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. For other systems, there's a `.tar.gz` with the same files and a short README.
@@ -103,7 +103,7 @@ You need [Rust](https://rustup.rs). On Linux, you also need the [libraries for T
 cargo build --release -p openlto-app
 ```
 
-The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). On Linux, `tools/build-linux.sh` makes the packages. To run the tests, which use pretend tapes and never touch a real drive:
+The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). To make the downloads yourself, use `tools/build-windows.sh` (in Git Bash) and `tools/build-linux.sh`. They put the setup file and the packages in the `dist` folder. To run the tests, which use pretend tapes and never touch a real drive:
 
 ```
 cargo test --workspace
@@ -123,4 +123,4 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 
 ## License
 
-OpenLTO is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license. OpenLTO comes without any warranty.
+OpenLTO is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share a changed version, you have to share its source code under the same license. OpenLTO comes without any warranty. The libraries it's built with have licenses of their own, and each download comes with a list of them.
