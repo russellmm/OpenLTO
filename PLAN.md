@@ -128,7 +128,8 @@ Tests with a real drive and real tapes:
 - [x] Continue a backup on a second real tape, restore it from both, and restore a folder from the first one alone (2026-12-24). The first tape only seemed full: `PRETEND_FULL_AFTER` in `crates/service/examples/window-server.rs`.
 - [x] A backup of 11.5 GB with 1.0.8, verified, and 5 GB of it restored and compared (2026-12-24).
 - [x] A model straight from Hugging Face to a real tape, restored and compared (2026-12-25).
-- [ ] A model that's larger than the memory for downloads, or takes hours to download, on a real tape.
+- [x] Two models in one backup, 65 GB, verified. Nothing of them was written to a disk (2026-12-25).
+- [ ] Files that are larger than the memory for downloads, and a slow connection, on a real tape.
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
