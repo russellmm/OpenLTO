@@ -3,7 +3,7 @@
 pub mod copy;
 pub mod trial;
 
-use crate::library::{NOT_ALL_COMPARED, CHECK_STOPPED, NOTHING_NEW_NOT_VERIFIED, NOT_ALL_VERIFIED, NOT_VERIFIED, PUT_OFF, now, Amounts, KnownJob, KnownTape, Library, Record, Tested, Trouble, MOST_PROBLEMS};
+use crate::library::{NOT_ALL_COMPARED, CHECK_STOPPED, NOTHING_NEW_NOT_VERIFIED, NOT_ALL_VERIFIED, NOT_VERIFIED, PUT_OFF, now, Amounts, KnownJob, KnownTape, Library, OnTape, Record, Tested, Trouble, MOST_PROBLEMS};
 use crate::health::{Point, Whole};
 use crate::catalog::Catalog;
 use crate::previews::{FromTape, Previews};
@@ -240,6 +240,7 @@ impl Reporter {
         let record = &mut self.record;
         (record.result, record.text, record.done, record.folder, record.checked) = (end.result.into(), end.text, end.done.into(), end.folder, end.checked);
         record.unchanged = end.unchanged.map(Amounts::from);
+        record.unproven = end.unproven;
         record.unknown = end.unknown;
         record.frozen = end.frozen;
         record.tested = end.tested;
@@ -414,6 +415,7 @@ struct Ending {
     problems: Vec<Problem>,
     folder: String,
     checked: bool,
+    unproven: Vec<OnTape>,
     unknown: u64,
     unchanged: Option<Amount>,
     frozen: u64,
@@ -422,7 +424,7 @@ struct Ending {
 
 impl Ending {
     fn new(result: &'static str, text: impl Into<String>) -> Ending {
-        Ending { result, text: text.into(), done: Amount::default(), problems: vec![], folder: String::new(), checked: false, unknown: 0, unchanged: None, frozen: 0, tested: None }
+        Ending { result, text: text.into(), done: Amount::default(), problems: vec![], folder: String::new(), checked: false, unproven: vec![], unknown: 0, unchanged: None, frozen: 0, tested: None }
     }
 }
 
@@ -678,12 +680,13 @@ impl Backup {
                 Part::PutOff if used.is_empty() => return only(Ending::new("warn", PUT_OFF)),
                 Part::Stopped | Part::PutOff => break true,
                 Part::Nothing(plan) if used.is_empty() => {
+                    let unproven = library.unproven(&work.job.name, &at.serial);
                     let (result, text) = match plan.problems.len() as u64 {
-                        0 if library.verified(&work.job.name, &at.serial) => ("good", "Nothing has changed".to_string()),
+                        0 if unproven.is_empty() => ("good", "Nothing has changed".to_string()),
                         0 => ("warn", NOTHING_NEW_NOT_VERIFIED.to_string()),
                         n => ("warn", need_a_look(n)),
                     };
-                    return only(Ending { problems: plan.problems, unchanged: Some(plan.unchanged), ..Ending::new(result, text) });
+                    return only(Ending { problems: plan.problems, unproven, unchanged: Some(plan.unchanged), ..Ending::new(result, text) });
                 }
                 Part::Nothing(_) => break false,
                 Part::Full(continues) => {
@@ -695,6 +698,8 @@ impl Backup {
                     let (plan, out, before) = *done;
                     if used.is_empty() {
                         unchanged = plan.base.is_some().then_some(plan.unchanged);
+                        // The files that didn't change count too, and they may be on another tape.
+                        end.unproven = plan.base.as_ref().map_or(vec![], |b| library.unproven(&work.job.name, &b.serial));
                     }
                     used.push(at.serial.clone());
                     // What this part tried again counts the way it went this time.
@@ -706,7 +711,11 @@ impl Backup {
                     watch.before = end.done;
                     end.frozen += out.frozen;
                     end.folder = out.folder.join("/");
-                    end.checked &= out.checked.as_ref().is_some_and(|c| !c.stopped && c.bad.is_empty());
+                    let read_back = out.checked.as_ref().is_some_and(|c| !c.stopped && c.bad.is_empty());
+                    end.checked &= read_back;
+                    if !read_back {
+                        end.unproven.push(OnTape { tape: at.serial.clone(), folder: end.folder.clone() });
+                    }
                     if let Some(c) = out.checked.as_ref().filter(|c| !c.bad.is_empty()) {
                         library.found_damaged(&out.volume.index.uuid, on_tape(&c.bad), false);
                         bad.extend(c.bad.iter().cloned());
@@ -770,7 +779,7 @@ impl Backup {
             ("bad", format!("{} damaged on the tape", files(bad.len() as u64)))
         } else if skipped > 0 {
             ("warn", need_a_look(skipped))
-        } else if end.checked && unchanged.is_some() && !used.last().is_none_or(|t| library.verified(&work.job.name, t)) {
+        } else if end.checked && !end.unproven.is_empty() {
             ("warn", NOT_ALL_VERIFIED.into())
         } else if end.checked {
             ("good", "Verified".into())
@@ -856,7 +865,7 @@ pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, sights:
         library.found_damaged(&volume.index.uuid, on_tape(&c.bad), !c.stopped);
         // Whatever OpenLTO wrote has a checksum.
         if c.bad.is_empty() && !c.stopped {
-            library.now_verified(&serial);
+            library.now_verified(&serial, &volume.index);
         }
         if volume.state == State::CutOff {
             library.learn(&serial, &mut drive, volume)?;

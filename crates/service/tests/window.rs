@@ -1440,6 +1440,85 @@ fn removing_tapes() {
     assert_eq!((on(&b, "a.txt"), &b.ask("everything", json!({}))["tapes"].as_array().unwrap().iter().any(|t| t["name"] == "Photos")), (1, &true));
 }
 
+/// A backup is green once everything it's on was read back, no matter when, and never before that.
+#[test]
+fn checking_several_tapes_later() {
+    let mut b = Bench::new("later");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    // 60 MB for files.
+    let put = |serial: &str| {
+        {
+            let (at, mut d) = (b.dir.join(serial), desk.0.lock().unwrap());
+            drop(d.take());
+            d.insert(if at.exists() { Tape::open(&at).unwrap() } else { Tape::create(&at, serial, 1_060_000_000).unwrap() }).unwrap();
+        }
+        while b.ask("drive", json!({}))["state"] != "ready" {}
+    };
+    let files = |from: u8, to: u8| (from..to).for_each(|i| fs::write(b.dir.join(format!("in/{i:02}.bin")), vec![i; 5_000_000]).unwrap());
+    let backup = |name: &str, tape: &str, next: &str, check: bool| {
+        b.ask("backup", json!({ "name": name, "wanted": { "include": [b.at("in")] }, "tape": tape, "check": check }));
+        while b.service.busy() {
+            if b.ask("job", json!({}))["step"] == "waiting" {
+                put(next);
+                b.ask("next_tape", json!({ "tape": next }));
+                while b.ask("job", json!({}))["step"] == "waiting" {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        b.wait()["id"].clone()
+    };
+    let check = |tape: &str| {
+        put(tape);
+        b.ask("check", json!({ "tape": tape }));
+        assert_eq!(b.wait()["text"], "Verified");
+    };
+    let said = |id: &Value| {
+        let all = b.ask("everything", json!({}))["activity"].clone();
+        let r = all.as_array().unwrap().iter().find(|r| r["id"] == *id).unwrap().clone();
+        let left: Vec<String> = r["unproven"].as_array().unwrap().iter().map(|p| p["tape"].as_str().unwrap().to_string()).collect();
+        (r["text"].as_str().unwrap().to_string(), r["result"] == "good" && r["checked"] == true, left)
+    };
+    let is = |text: &str, green: bool, left: &[&str]| (text.to_string(), green, left.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    for (serial, name) in [("REAL2", "Two"), ("REAL3", "Three"), ("REAL4", "Four"), ("REAL1", "One")] {
+        put(serial);
+        b.ask("prepare_tape", json!({ "tape": serial, "typed": serial, "name": name }));
+    }
+
+    files(0, 15);
+    let big = backup("Big", "REAL1", "REAL2", false);
+    assert_eq!(said(&big), is("Backed up, not verified", false, &["REAL1", "REAL2"]));
+    // In any order, also after renaming one.
+    check("REAL2");
+    assert_eq!(said(&big), is("Backed up, not verified", false, &["REAL1"]));
+    b.ask("rename_tape", json!({ "tape": "REAL1", "name": "First" }));
+    check("REAL1");
+    assert_eq!(said(&big), is("Verified", true, &[]));
+
+    // What it builds on wasn't verified, so it isn't green, although every new file was read back on both tapes.
+    (3..15).for_each(|i| fs::remove_file(b.dir.join(format!("in/{i:02}.bin"))).unwrap());
+    put("REAL3");
+    let first = backup("More", "REAL3", "", false);
+    files(20, 32);
+    let more = backup("More", "REAL3", "REAL4", true);
+    assert_eq!((said(&first), said(&more)), (is("Backed up, not verified", false, &["REAL3"]), is("Only the new files are verified", false, &["REAL3"])));
+    check("REAL4");
+    assert_eq!(said(&more), is("Only the new files are verified", false, &["REAL3"]));
+
+    let same = backup("More", "REAL4", "", true);
+    assert_eq!(said(&same), is("Nothing has changed, not verified", false, &["REAL3"]));
+
+    // Something else is on the tape now, so checking that says nothing about the old backups.
+    put("REAL3");
+    b.ask("erase", json!({ "tape": "REAL3", "typed": "Three", "name": "Three" }));
+    (20..32).for_each(|i| fs::remove_file(b.dir.join(format!("in/{i:02}.bin"))).unwrap());
+    let new = backup("More", "REAL3", "", false);
+    check("REAL3");
+    assert_eq!((said(&new), said(&first), said(&more)), (is("Verified", true, &[]), is("Backed up, not verified", false, &["REAL3"]), is("Only the new files are verified", false, &["REAL3"])));
+}
+
 /// What a tape is called, by the list of files on it and by its chip.
 fn names_on(at: &Path) -> (String, String) {
     let mut v = VirtualDrive::new();

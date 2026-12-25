@@ -26,6 +26,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 - Run a backup again, and only new and changed files are added. A tape fills up over time, and can hold several different backups.
 - Continue on another tape when one is full. OpenLTO keeps enough of each tape free for its list of files, so each one can still be read on its own.
 - Keep a second copy on another tape, and see at a glance which copy is behind.
+- Verify a backup right away, or write it today and check the tape another day.
 - Set a schedule, or have a backup start when you insert its tape.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.

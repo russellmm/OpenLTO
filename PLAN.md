@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.0.12):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.0.13):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -29,7 +29,7 @@
 | Estimate before starting: size, and how much tape it takes | Done | |
 | Incremental backups: only what's new or changed, and a tape fills up over time | Done | |
 | Several backups on one tape | Done | |
-| Verify after writing | Done | |
+| Verify after writing, or on another day | Done | A backup on several tapes is green once each of them was checked (1.0.13) |
 | Large memory buffer, so the tape keeps moving | Done | |
 | Many small files, packed together on tape | Done | 47,000 files in about half a minute |
 | Quick small backups | Done | Two trips along the tape instead of four (1.0.3) |

@@ -125,6 +125,9 @@ pub struct Record {
     pub folder: String,
     /// Every file was read back and matched.
     pub checked: bool,
+    /// For a backup: where files of it are that weren't read back yet, or files from earlier that it builds on.
+    #[serde(default)]
+    pub unproven: Vec<OnTape>,
     /// For a check or a restore: files that could be read, but have no checksum to compare them with.
     #[serde(default)]
     pub unknown: u64,
@@ -139,6 +142,13 @@ pub struct Record {
     /// For a test of the drive that got to its end.
     #[serde(default)]
     pub tested: Option<Tested>,
+}
+
+/// What a backup has on one tape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnTape {
+    pub tape: String,
+    pub folder: String,
 }
 
 /// What a test of the drive measured. Speeds are in bytes per second.
@@ -1086,24 +1096,45 @@ impl Library {
         r.id
     }
 
-    /// Whether everything this backup has on this tape so far was read back and matched. What isn't in the history anymore
-    /// counts as verified.
+    /// Whether everything this backup has on this tape so far, and what that builds on, was read back and matched. What isn't
+    /// in the history anymore counts as verified.
     pub fn verified(&self, name: &str, tape: &str) -> bool {
+        self.unproven(name, tape).is_empty()
+    }
+
+    /// What's missing for that.
+    pub fn unproven(&self, name: &str, tape: &str) -> Vec<OnTape> {
+        let mut left: Vec<OnTape> = vec![];
         for r in lock(&self.activity).iter().filter(|r| r.kind == "backup" && r.name == name && r.tape == tape && r.result != "run" && r.done.files > 0) {
-            if !r.checked {
-                return false;
+            let own = (r.unproven.is_empty() && !r.checked).then(|| OnTape { tape: r.tape.clone(), folder: r.folder.clone() });
+            for p in r.unproven.iter().cloned().chain(own) {
+                if !left.contains(&p) {
+                    left.push(p);
+                }
             }
             // Everything before a full backup doesn't matter to it.
             if r.unchanged.is_none() {
                 break;
             }
         }
-        true
+        left
     }
 
-    /// The whole tape was read back and matched, so every backup that's only on it is verified now.
-    pub fn now_verified(&self, tape: &str) {
-        for r in lock(&self.activity).iter_mut().filter(|r| r.kind == "backup" && r.tape == tape && r.tapes.len() < 2 && r.result != "run") {
+    /// The whole tape was read back and matched. A backup is verified now if nothing of it is left anywhere else that wasn't.
+    /// `holds` is the list of files on the tape: if it was erased since a backup, this says nothing about that one.
+    pub fn now_verified(&self, tape: &str, holds: &Index) {
+        for r in lock(&self.activity).iter_mut().filter(|r| r.kind == "backup" && r.result != "run") {
+            if r.unproven.is_empty() {
+                // From before 1.0.13, or without anything new to write. With several tapes, nobody knows which were read back.
+                if r.tape != tape || r.tapes.len() > 1 || !still_there(holds, r) {
+                    continue;
+                }
+            } else {
+                r.unproven.retain(|p| p.tape != tape || Self::find(holds, &p.folder).is_none());
+                if !r.unproven.is_empty() {
+                    continue;
+                }
+            }
             r.checked = true;
             let text = match r.text.as_str() {
                 NOT_VERIFIED | NOT_ALL_VERIFIED | CHECK_STOPPED => "Verified",
@@ -1135,6 +1166,16 @@ impl Library {
         *lock(&self.settings) = new.clone();
         self.save("settings.json", &new)
     }
+}
+
+/// Whether a tape still has what this backup put on it.
+fn still_there(holds: &Index, r: &Record) -> bool {
+    if !r.folder.is_empty() {
+        return Library::find(holds, &r.folder).is_some();
+    }
+    // It had nothing to write, so there's an older one.
+    let Some(Entry::Dir(job)) = openlto_engine::backup::job_folder(&r.name).and_then(|j| holds.find(&[TOP, &j])) else { return false };
+    job.entries.values().any(|e| matches!(e, Entry::Dir(d) if d.times.created.seconds <= r.started))
 }
 
 fn join(path: &str, name: &str) -> String {
