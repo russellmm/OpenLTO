@@ -3,6 +3,7 @@
 pub mod backup;
 pub mod choose;
 pub mod history;
+mod net;
 mod pace;
 pub mod paths;
 pub mod now;
@@ -11,6 +12,7 @@ pub mod restore;
 pub mod shrink;
 pub mod transfer;
 pub mod uranium;
+pub mod web;
 
 pub use backup::{backup, check, check_and_look, Outcome};
 pub use choose::{Choice, Item, Plan, Why};
@@ -38,6 +40,12 @@ pub struct Progress {
     pub now: String,
     /// Seconds, when a restore knows better than the speed can tell.
     pub left: Option<f64>,
+    /// Bytes downloaded so far, for files from the internet.
+    pub fetched: Option<u64>,
+    /// How much there is to download.
+    pub to_fetch: u64,
+    /// The tape waits for the internet.
+    pub waiting: bool,
     pub(crate) pace: pace::Pace,
 }
 

@@ -16,6 +16,7 @@ openlto-drive.workspace = true
 openlto-bridge.workspace = true
 openlto-ltfs.workspace = true
 openlto-engine.workspace = true
+openlto-web.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

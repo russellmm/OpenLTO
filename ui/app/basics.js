@@ -75,6 +75,7 @@ const day = seconds => new Date(seconds * 1000).toLocaleDateString('en-US', { mo
 
 /* ---------- pictures ---------- */
 const ICONS = {
+  web: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17',
   files: 'M4 4h7l2 2h7v5M4 4v15h7M16 13a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM18.6 19l2.4 2.4',
   overview: 'M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z', backup: 'M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
   restore: 'M12 4v12M7 11l5 5 5-5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3', tapes: 'M4 5h16v14H4zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 12h.01',

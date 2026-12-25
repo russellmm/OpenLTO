@@ -19,7 +19,7 @@ use openlto_engine::{paths, shrink, Choice, Destination, Existing, Fetch, Outcom
 use openlto_ltfs::{Index, State};
 use serde::Serialize;
 use std::collections::{HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +39,8 @@ pub struct Now {
     pub speed: Option<f64>,
     pub seconds_left: Option<f64>,
     pub buffer: f32,
+    /// For files from the internet.
+    pub download: Option<Download>,
     pub file: String,
     pub started: i64,
     pub stopping: bool,
@@ -53,6 +55,15 @@ pub struct Now {
     /// The tapes it's known to need from the start, besides the first one.
     #[serde(skip)]
     pub tapes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Download {
+    pub done: u64,
+    pub all: u64,
+    pub speed: Option<f64>,
+    /// The tape waits until there's enough in memory.
+    pub waiting: bool,
 }
 
 /// A tape somebody has to put in.
@@ -209,6 +220,8 @@ struct Reporter {
     last: Instant,
     /// When, and how much was done by then, over the last few seconds.
     trail: VecDeque<(Instant, u64)>,
+    /// The same for what's downloaded.
+    web_trail: VecDeque<(Instant, u64)>,
     /// Added to what's reported, for a job with several tapes.
     before: Amount,
     all: Option<Amount>,
@@ -223,9 +236,11 @@ struct Reporter {
 impl Reporter {
     const EVERY: Duration = Duration::from_millis(100);
     const TRAIL: Duration = Duration::from_secs(5);
+    /// A download comes in larger pieces.
+    const WEB_TRAIL: Duration = Duration::from_secs(20);
 
     fn new(running: &Arc<Running>, library: &Arc<Library>, record: Record) -> Reporter {
-        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), before: Amount::default(), all: None, checking: false, reel: (0.0, 0.0), in_drive: false }
+        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), web_trail: VecDeque::new(), before: Amount::default(), all: None, checking: false, reel: (0.0, 0.0), in_drive: false }
     }
 
     /// Writes down how it went.
@@ -354,6 +369,7 @@ impl Reporter {
 impl Watch for Reporter {
     fn step(&mut self, what: &str) {
         self.trail.clear();
+        self.web_trail.clear();
         // The first numbers of a step count, however soon they come.
         self.last = Instant::now().checked_sub(Self::EVERY).unwrap_or(self.last);
         self.checking = what == "Checking" && matches!(self.record.kind.as_str(), "backup" | "copy");
@@ -372,7 +388,7 @@ impl Watch for Reporter {
             if step == "checking" {
                 n.done = Amounts::default();
             }
-            (n.step, n.speed, n.seconds_left) = (step.into(), None, None);
+            (n.step, n.speed, n.seconds_left, n.download) = (step.into(), None, None, None);
         });
     }
 
@@ -399,7 +415,21 @@ impl Watch for Reporter {
             (Some(left), _) => Some(left + to_go.saturating_sub(p.all_bytes.saturating_sub(p.bytes)) as f64 / 100e6),
             (None, speed) => speed.map(|s| to_go as f64 / s),
         };
-        self.change(|n| (n.done, n.all, n.speed, n.seconds_left, n.buffer, n.file, n.reel) = (done, all, speed, left, p.buffer, p.now.clone(), Some(reel)));
+        let download = p.fetched.filter(|_| p.to_fetch > 0).map(|got| {
+            self.web_trail.push_back((at, got));
+            while self.web_trail.len() > 2 && at - self.web_trail[1].0 > Self::WEB_TRAIL {
+                self.web_trail.pop_front();
+            }
+            let (since, from) = self.web_trail[0];
+            let passed = (at - since).as_secs_f64();
+            Download { done: got.min(p.to_fetch), all: p.to_fetch, speed: (passed >= 2.0).then(|| got.saturating_sub(from) as f64 / passed), waiting: p.waiting }
+        });
+        // It takes as long as the slower one of the two: the download, or the tape once it has everything.
+        let left = match &download {
+            Some(d) if d.done < d.all => d.speed.filter(|s| *s > 0.0).map(|s| ((d.all - d.done) as f64 / s).max(to_go as f64 / 150e6)),
+            _ => left,
+        };
+        self.change(|n| (n.done, n.all, n.speed, n.seconds_left, n.buffer, n.download, n.file, n.reel) = (done, all, speed, left, p.buffer, download, p.now.clone(), Some(reel)));
     }
 
     fn stop(&self) -> bool {
@@ -565,8 +595,7 @@ impl Backup {
             }
             let mut share = 1.0;
             if known.real {
-                let files: Vec<(&Path, u64)> = plan.items.iter().filter(|i| !i.dir).map(|i| (i.from.as_path(), i.size)).collect();
-                share = shrink::guess(&files, Duration::from_secs(3), &stop).map_or(1.0, |g| g.share);
+                share = shrink::guess_items(plan.items.iter(), Duration::from_secs(3), &stop).map_or(1.0, |g| g.share);
             }
             if stop() {
                 return Ok(Part::Stopped);
@@ -581,7 +610,7 @@ impl Backup {
             }
             watch.wind(library.fill(tape), needs / known.capacity.max(1) as f64, plan.total.bytes);
             // Gone again when this part of the backup is.
-            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), ..self.job.clone() };
+            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), web_buffer: library.online.memory(), ..self.job.clone() };
             let before = counted(&known, &mut drive);
             let out = {
                 let (mut w, _) = Writer::begin(&mut drive, tape).map_err(say)?;

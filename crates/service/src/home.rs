@@ -34,7 +34,7 @@ const PARTS: [(&str, &[&str]); 4] = [
     ("list", &["books", "catalog.db", "catalog.db-wal"]),
     ("previews", &["previews.db", "previews.db-wal"]),
     ("practice", &["tapes"]),
-    ("other", &["tapes.json", "jobs.json", "activity.json", "settings.json", "damaged.json", "health.json", "keys.json", "last-test.txt", "tapes.damaged", "jobs.damaged", "activity.damaged", "settings.damaged", "damaged.damaged", "health.damaged", MARK]),
+    ("other", &["tapes.json", "jobs.json", "activity.json", "settings.json", "damaged.json", "health.json", "keys.json", "online.json", "last-test.txt", "tapes.damaged", "jobs.damaged", "activity.damaged", "settings.damaged", "damaged.damaged", "health.damaged", MARK]),
 ];
 /// SQLite makes these again.
 const SCRAPS: [&str; 2] = ["catalog.db-shm", "previews.db-shm"];

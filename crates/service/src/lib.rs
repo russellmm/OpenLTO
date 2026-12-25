@@ -13,6 +13,7 @@ mod job;
 mod keys;
 mod library;
 mod notes;
+mod online;
 pub mod real;
 mod scan;
 mod previews;
@@ -28,6 +29,7 @@ use job::Running;
 use keys::Keys;
 use previews::Previews;
 use library::{Amounts, KnownJob, Library};
+use openlto_engine::web::is_address;
 use openlto_engine::{Choice, Existing};
 use real::{Computer, Door, Real};
 use safe::Safe;
@@ -35,6 +37,7 @@ use scan::Scan;
 use schedule::{News, Planner, When};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -66,6 +69,9 @@ pub struct Wanted {
     pub changed_since: Option<String>,
     pub skip_hidden: bool,
     pub skip_system: bool,
+    /// The checksums somebody gave for links, by their address. Versions before 1.1 don't know this.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sums: BTreeMap<String, String>,
 }
 
 impl Wanted {
@@ -90,6 +96,8 @@ impl Wanted {
             older_than,
             skip_hidden: self.skip_hidden,
             skip_system: self.skip_system,
+            web: Some(library.online.net.clone()),
+            sums: online::sums(&self.sums)?,
         })
     }
 }
@@ -241,6 +249,7 @@ impl Service {
                 "health": health::tapes(l),
                 "settings": l.settings(),
                 "keys": l.real.keys.list(),
+                "online": l.online.state(),
                 "practice_folder": l.practice_folder(),
                 "temporary": home::temporary(l.own_folder()),
             })),
@@ -288,6 +297,10 @@ impl Service {
                 self.running.stop();
                 Ok(Value::Null)
             }
+            "folder" if args["path"].as_str().is_some_and(is_address) => l.online.list(&text(&args, "path")?),
+            "web_look" => l.online.look(&text(&args, "text")?, args["datasets"] == true),
+            "web_token" => l.online.set_token(&text(&args, "token")?),
+            "web_memory" => l.online.set_memory(args["gb"].as_u64().unwrap_or(0)),
             "folder" => {
                 admin::wait_for_drives(std::time::Duration::from_secs(4));
                 disk::list(args["path"].as_str(), &l.practice_folder())

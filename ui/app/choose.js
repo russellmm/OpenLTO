@@ -1,7 +1,7 @@
 // Choosing what to back up: the folder tree, the rules, and the running total.
 const AGES = [[0, 'Any age'], [1, 'Changed in the last year'], [2, 'Changed in the last 2 years'], [5, 'Changed in the last 5 years'], [10, 'Changed in the last 10 years']];
 const SIZES = [[0, 'Any size'], [4e9, 'Up to 4 GB each'], [1e9, 'Up to 1 GB each'], [1e8, 'Up to 100 MB each']];
-const fresh = () => ({ name: 'My files', picks: new Map(), names: [], types: new Set(), larger: 0, years: 0, since: null, hidden: true, system: true, tape: '', twice: false, second: '', check: true, saved: false, everything: false, again: false, when: { days: [], at: '02:00', on_tape: false }, timed: false });
+const fresh = () => ({ name: 'My files', picks: new Map(), web: [], sums: {}, names: [], types: new Set(), larger: 0, years: 0, since: null, hidden: true, system: true, tape: '', twice: false, second: '', check: true, saved: false, everything: false, again: false, when: { days: [], at: '02:00', on_tape: false }, timed: false });
 let plan = fresh();
 const folders = new Map(), opened = new Set(); // path → what's in it
 let sum = null, counting = false, looked = 0, sizes = {}, scanning = 0;
@@ -11,7 +11,7 @@ let shrunk = {}; // how much room it takes on a real tape: `all` of it, and only
 /* ---------- which folders ---------- */
 const slash = () => data.windows ? '\\' : '/';
 const fold = p => data.windows ? p.toLowerCase() : p;
-const within = (p, top) => { p = fold(p); top = fold(top); return p === top || p.startsWith(top.endsWith(slash()) ? top : top + slash()); };
+const within = (p, top) => { if (isWeb(p) || isWeb(top)) return p === top || isHub(top) && p.startsWith(`${top}/`); p = fold(p); top = fold(top); return p === top || p.startsWith(top.endsWith(slash()) ? top : top + slash()); };
 /** Every checked or unchecked place is kept. What's inside follows the closest one above it. */
 function chosen(path) {
   let best = null;
@@ -31,6 +31,7 @@ function pick(path, on) {
 const wanted = () => ({
   include: [...plan.picks].filter(p => p[1]).map(p => p[0]), leave_out: [...plan.picks].filter(p => !p[1]).map(p => p[0]),
   folder_names: plan.names, types: [...plan.types], larger_than: plan.larger || null, changed_since: plan.since, skip_hidden: !plan.hidden, skip_system: plan.system,
+  ...Object.keys(plan.sums).length ? { sums: plan.sums } : {},
 });
 const yearsAgo = n => { const d = new Date(); d.setFullYear(d.getFullYear() - n); return d.toISOString().slice(0, 10); };
 
@@ -97,7 +98,7 @@ const since = () => delta && !delta.busy && !plan.everything && !plan.again ? de
 /** Gets the size of the folders that can be seen. */
 async function measure() {
   if (counting || !sum) return;
-  const paths = [];
+  const paths = plan.web.filter(e => !(e.path in sizes)).map(e => e.path);
   for (const [p, f] of folders) if (p === '' || opened.has(p)) for (const e of f.entries) if (!e.file && !(e.path in sizes)) paths.push(e.path);
   if (paths.length) try { Object.assign(sizes, await call('sizes', { paths })); draw(); } catch (e) { console.error(e); }
 }
@@ -117,9 +118,9 @@ function wild(pattern, name) {
 }
 const filtered = e => !e.file && !e.start && !plan.picks.get(e.path) && plan.names.some(n => wild(n, e.name));
 function row(e, depth, ruled, where) {
-  const m = mark(e.path), rule = filtered(e), dim = m === 'off' || ruled || rule, amount = e.file ? size(e.size) : m === 'off' ? '' : sizes[e.path] ? size(sizes[e.path].bytes) : '';
+  const m = mark(e.path), rule = filtered(e), dim = m === 'off' || ruled || rule, amount = e.file && e.start !== 'web' ? size(e.size) : m === 'off' ? '' : sizes[e.path] ? size(sizes[e.path].bytes) : '';
   return html`<li data-key="${e.path}" style="--d:${depth}" class="${dim ? 'dim' : ''}">${e.file || where ? html`<span class="twist"></span>` : html`<button class="twist" data-open="${e.path}" aria-expanded="${opened.has(e.path)}" aria-label="${opened.has(e.path) ? 'Close' : 'Open'} ${e.name}">${icon('right')}</button>`}
-    <label><input type="checkbox" data-pick="${e.path}" data-mark="${m}" ${m === 'on' ? raw('checked') : ''}>${icon(e.start === 'home' ? 'overview' : e.start ? 'drive' : e.file ? 'file' : 'folder')}<span class="name">${e.name}${rule && m !== 'off' && !ruled ? html`<span class="tag short">Filtered out</span>` : ''}${where ? html`<small>${pathOf(e.path)}</small>` : ''}</span></label>
+    <label><input type="checkbox" data-pick="${e.path}" data-mark="${m}" ${m === 'on' ? raw('checked') : ''}>${icon(e.start === 'home' ? 'overview' : e.start === 'web' ? 'web' : e.start ? 'drive' : e.file ? 'file' : 'folder')}<span class="name">${e.name}${rule && m !== 'off' && !ruled ? html`<span class="tag short">Filtered out</span>` : ''}${where ? html`<small>${pathOf(e.path)}</small>` : e.start === 'web' ? html`<small>${isHub(e.path) ? 'Hugging Face' : e.path.split('/')[2].split('@').pop()}</small>` : ''}</span></label>${e.start === 'web' && !where ? html`<button class="twist" data-dropweb="${e.path}" aria-label="Remove ${e.name}" title="Remove from this backup">${icon('bad')}</button>` : ''}
     <span class="soft num count hide" data-cell="count">${!e.file && m !== 'off' && sizes[e.path] ? count(sizes[e.path].files) : ''}</span><span class="num amount ${counting ? 'counting' : ''}" data-cell="size">${amount}</span></li>`;
 }
 function rows(path, depth, ruled) {
@@ -132,12 +133,12 @@ function rows(path, depth, ruled) {
 }
 let hits = null;
 /** What the box at the top of the tree checks: the drives, or what was found. */
-const treeList = () => view.find.trim() ? hits?.hits || [] : folders.get('')?.entries || [];
+const treeList = () => view.find.trim() ? hits?.hits || [] : [...plan.web, ...folders.get('')?.entries || []];
 function folderPart() {
   const looking = view.find.trim(), marks = treeList().map(e => mark(e.path)), w = widthsOf('tree') || {};
   const top = html`<li class="top" data-key="top"><span class="twist"></span><label>${allBox('folders', marks.length && marks.every(m => m === 'on') ? 'on' : marks.some(m => m !== 'off') ? 'some' : 'off', looking ? 'Select everything found' : 'Select all', !marks.length)}<span class="name">Select all</span></label><span class="num count hide" data-col="count" data-cell="count">${grip('count', 'Files', 'left')}Files</span><span class="num amount" data-col="size" data-cell="size">${grip('size', 'Size', 'left')}Size</span></li>`;
-  return html`<div class="row find"><input type="search" id="find" placeholder="Find a file or folder in what you checked" aria-label="Find a file or folder in what you checked" value="${view.find}"></div>
-    <ul class="tree" data-grid="tree" data-key="${looking ? 'hits' : 'tree'}" style="${w.count ? `--count:${w.count}px;` : ''}${w.size ? `--size:${w.size}px` : ''}">${top}${looking ? !hits ? html`<li class="soft">Searching…</li>` : !hits.count ? html`<li class="soft">Nothing you checked has that name.</li>` : [hits.hits.map(h => row(h, 0, false, true)), hits.count > hits.hits.length ? html`<li class="soft">${number(hits.count - hits.hits.length)} more. Type more of the name to narrow it down.</li>` : ''] : rows('', 0, false)}</ul>
+  return html`<div class="row find"><input type="search" id="find" placeholder="Find a file or folder in what you checked" aria-label="Find a file or folder in what you checked" value="${view.find}"><button data-webnew>Add from the internet…</button></div>
+    <ul class="tree" data-grid="tree" data-key="${looking ? 'hits' : 'tree'}" style="${w.count ? `--count:${w.count}px;` : ''}${w.size ? `--size:${w.size}px` : ''}">${top}${looking ? !hits ? html`<li class="soft">Searching…</li>` : !hits.count ? html`<li class="soft">Nothing you checked has that name.</li>` : [hits.hits.map(h => row(h, 0, false, true)), hits.count > hits.hits.length ? html`<li class="soft">${number(hits.count - hits.hits.length)} more. Type more of the name to narrow it down.</li>` : ''] : [plan.web.map(e => [row(e, 0, false), !e.file && opened.has(e.path) ? rows(e.path, 1, false) : '']), rows('', 0, false)]}</ul>
     <p class="soft hint">Check the folders you want, then uncheck anything inside them you don’t need. New files in a checked folder are included the next time you back it up.</p>`;
 }
 const chips = (list, from) => list.length ? html`<div class="row chips">${list.map(x => html`<span class="tag">${x}<button data-unrule="${from}" data-value="${x}" aria-label="Remove ${x}">${icon('bad')}</button></span>`)}</div>` : '';
@@ -157,6 +158,6 @@ function filterPart() {
 /* ---------- saved backups ---------- */
 function load(job) {
   const w = job.wanted;
-  plan = { ...fresh(), name: job.name, picks: new Map([...w.include.map(p => [p, true]), ...w.leave_out.map(p => [p, false])]), names: [...w.folder_names], types: new Set(w.types), larger: w.larger_than || 0, since: w.changed_since, hidden: !w.skip_hidden, system: w.skip_system, tape: data.tapes.some(t => t.serial === job.tape) ? job.tape : '', twice: !!job.second, second: data.tapes.some(t => t.serial === job.second) ? job.second : '', check: job.check, saved: true, everything: job.everything, when: { days: [...job.when.days], at: job.when.at || '02:00', on_tape: job.when.on_tape }, timed: job.when.days.length > 0 };
+  plan = { ...fresh(), name: job.name, picks: new Map([...w.include.map(p => [p, true]), ...w.leave_out.map(p => [p, false])]), names: [...w.folder_names], types: new Set(w.types), web: webIn(w), sums: { ...w.sums }, larger: w.larger_than || 0, since: w.changed_since, hidden: !w.skip_hidden, system: w.skip_system, tape: data.tapes.some(t => t.serial === job.tape) ? job.tape : '', twice: !!job.second, second: data.tapes.some(t => t.serial === job.second) ? job.second : '', check: job.check, saved: true, everything: job.everything, when: { days: [...job.when.days], at: job.when.at || '02:00', on_tape: job.when.on_tape }, timed: job.when.days.length > 0 };
   view.find = ''; recount();
 }

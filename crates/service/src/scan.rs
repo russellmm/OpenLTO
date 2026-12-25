@@ -2,11 +2,11 @@
 
 use crate::{lock, say};
 use openlto_engine::history::{Changes, Damaged};
+use openlto_engine::web::is_hub;
 use openlto_engine::{choose::Amount, paths, Choice, History, Plan, Why};
 use serde_json::{json, Value};
 use openlto_engine::shrink::{self, Guess};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -96,8 +96,8 @@ impl Scan {
         let than = before.map_or("", |b| b.0).to_string();
         let known = lock(&self.guess).iter().find(|(i, t, _)| *i == id && *t == than).map(|g| g.2);
         let guess = known.or_else(|| {
-            let files: Vec<(&Path, u64)> = plan.items.iter().enumerate().filter(|(n, i)| !i.dir && changes.as_ref().is_none_or(|c| c.writes(*n))).map(|(_, i)| (i.from.as_path(), i.size)).collect();
-            shrink::guess(&files, Duration::from_secs(6), &|| self.newest.load(Ordering::SeqCst) != id)
+            let files = plan.items.iter().enumerate().filter(|(n, _)| changes.as_ref().is_none_or(|c| c.writes(*n))).map(|(_, i)| i);
+            shrink::guess_items(files, Duration::from_secs(6), &|| self.newest.load(Ordering::SeqCst) != id)
         });
         let Some(g) = guess else { return Value::Null };
         if known.is_none() {
@@ -152,7 +152,8 @@ fn add_up(plan: &Plan) -> HashMap<String, Amount> {
     let mut sizes = HashMap::new();
     for i in plan.items.iter().rev() {
         let own = if i.dir { by_place.remove(&i.to[..]).unwrap_or_default() } else { Amount { files: 1, bytes: i.size } };
-        if i.dir {
+        // A link stands at the top, like a folder.
+        if i.dir || i.web.is_some() && !i.from.to_str().is_some_and(is_hub) {
             sizes.insert(paths::plain(&i.from).display().to_string(), own);
         }
         if i.to.len() > 1 {

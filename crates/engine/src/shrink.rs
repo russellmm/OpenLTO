@@ -4,6 +4,7 @@
 //! put through something close to what the drive does. An ordinary compressor would be too hopeful about some files: it
 //! also gives common bytes shorter codes, which these drives don't.
 
+use crate::Item;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -22,6 +23,18 @@ pub struct Guess {
     pub share: f64,
     /// It's unlikely to be more than this.
     pub most: f64,
+}
+
+/// Guesses for the files of a plan. What isn't on this computer yet can't be looked at. That's mostly models, videos and
+/// archives, which don't shrink.
+pub fn guess_items<'a>(items: impl Iterator<Item = &'a Item>, limit: Duration, stop: &(dyn Fn() -> bool + Sync)) -> Option<Guess> {
+    let (web, disk): (Vec<_>, Vec<_>) = items.filter(|i| !i.dir).partition(|i| i.web.is_some());
+    let bytes = |l: &[&Item]| l.iter().map(|i| i.size).sum::<u64>() as f64;
+    let (web, all) = (bytes(&web), bytes(&web) + bytes(&disk));
+    let files: Vec<(&Path, u64)> = disk.iter().map(|i| (i.from.as_path(), i.size)).collect();
+    let own = guess(&files, limit, stop).or((web > 0.0 && web == all).then_some(Guess { share: 1.0, most: 1.0 }))?;
+    let mixed = |s: f64| (web + s * (all - web)) / all;
+    Some(Guess { share: mixed(own.share), most: mixed(own.most) })
 }
 
 /// Guesses for all these files together. Nothing if none of them could be read. It takes at most about `limit`.

@@ -3,6 +3,7 @@
 //! The files on each tape are kept in `books`, as the same list the tape itself holds. So a lost one can be read back from
 //! its tape.
 
+use crate::online::Online;
 use crate::{disk, lock, say, Answer, Wanted};
 use openlto_drive::heat::Tell;
 use openlto_drive::tape::Writer;
@@ -15,6 +16,7 @@ use openlto_engine::backup::{ORIGIN, RESULT, TOP};
 use openlto_engine::choose::Amount;
 use openlto_engine::history::{based_on, newest, Damaged, Folder, Kept};
 use openlto_engine::uranium::open_any;
+use openlto_engine::web::is_address;
 use openlto_engine::{Base, History};
 use openlto_ltfs::{name, Dir, Entry, Index, State, Time, Volume};
 use openlto_scsi::virt::{Tape, VirtualDrive};
@@ -260,6 +262,7 @@ pub struct Library {
     /// This computer's own, for what only means something here.
     own: PathBuf,
     pub real: Real,
+    pub online: Online,
     tapes: Mutex<Vec<KnownTape>>,
     jobs: Mutex<Vec<KnownJob>>,
     activity: Mutex<Vec<Record>>,
@@ -325,8 +328,11 @@ impl KnownJob {
     /// The system it was set up on, if that isn't this one: its folders aren't here then. Windows and Linux can use the same
     /// data, and their paths look different.
     pub fn elsewhere(&self) -> Option<&'static str> {
-        let windows = self.wanted.include.iter().any(|p| p.starts_with(r"\") || p.get(1..3) == Some(r":\"));
-        (!self.wanted.include.is_empty() && windows != cfg!(windows)).then_some(if windows { "Windows" } else { "Linux" })
+        // What's on the internet is there for both.
+        let mut own = self.wanted.include.iter().filter(|p| !is_address(p)).peekable();
+        let any = own.peek().is_some();
+        let windows = own.any(|p| p.starts_with(r"\") || p.get(1..3) == Some(r":\"));
+        (any && windows != cfg!(windows)).then_some(if windows { "Windows" } else { "Linux" })
     }
 }
 
@@ -352,6 +358,7 @@ impl Library {
             folder: std::path::absolute(folder)?,
             own: std::path::absolute(own)?,
             real,
+            online: Online::open(folder),
             tapes: Mutex::new(load(folder.join("tapes.json"))?),
             jobs: Mutex::new(load(folder.join("jobs.json"))?),
             activity: Mutex::new(load(folder.join("activity.json"))?),
@@ -1298,5 +1305,14 @@ mod tests {
         for (serial, name) in [("..\\..\\x", "%2E%2E%5C%2E%2E%5Cx"), ("../x", "%2E%2E%2Fx"), ("C:x", "C%3Ax"), ("%2E", "%252E"), ("CON", "%CON"), ("", ""), ("-a", "%2Da")] {
             assert_eq!(super::file_name(serial), name);
         }
+    }
+
+    #[test]
+    fn backups_from_the_internet_belong_to_both_systems() {
+        use crate::{schedule::When, KnownJob, Wanted};
+        let job = |include: &[&str]| KnownJob { wanted: Wanted { include: include.iter().map(|s| s.to_string()).collect(), ..Wanted::default() }, name: String::new(), tape: String::new(), second: String::new(), check: false, everything: false, when: When::default() };
+        assert_eq!(job(&["https://huggingface.co/a/b"]).elsewhere(), None);
+        let (here, there, other) = if cfg!(windows) { (r"D:\x", "/x", "Linux") } else { ("/x", r"D:\x", "Windows") };
+        assert_eq!((job(&["https://a/b", here]).elsewhere(), job(&["https://a/b", there]).elsewhere()), (None, Some(other)));
     }
 }

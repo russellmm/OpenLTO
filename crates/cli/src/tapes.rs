@@ -262,6 +262,8 @@ fn backup(o: &mut Options) -> Outcomes {
         older_than: o.one("older-than")?.map(|d| openlto_engine::now::midnight(&d).ok_or(format!("\"{d}\" isn't a date, such as 2020-01-31."))).transpose()?,
         skip_hidden: o.flag("skip-hidden"),
         skip_system: o.flag("skip-system"),
+        web: Some(std::sync::Arc::new(openlto_web::Internet::new())),
+        sums: Default::default(),
     };
     let mut job = Job { check: !o.flag("no-check"), accept_cut_off: o.flag("continue"), ..Job::default() };
     if let Some(name) = o.one("job")? {

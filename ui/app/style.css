@@ -17,7 +17,7 @@ button:disabled{opacity:.45;cursor:default;filter:none}
 button.link{border:0;background:none;padding:0;min-height:0;color:var(--brand);font-weight:550}
 button.link:hover{text-decoration:underline}
 :focus-visible{outline:3px solid var(--brand);outline-offset:2px}
-textarea{font:inherit;color:inherit;resize:vertical;display:block}input[type=text],input[type=search],input[type=time],input[type=number],select,textarea{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 12px;min-height:38px;width:100%}
+textarea{font:inherit;color:inherit;resize:vertical;display:block}input[type=text],input[type=password],input[type=search],input[type=time],input[type=number],select,textarea{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 12px;min-height:38px;width:100%}
 input[type=checkbox],input[type=radio]{accent-color:var(--brand);width:17px;height:17px;margin:0;flex:none;display:block}
 svg{display:block}.i{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 /* the window */

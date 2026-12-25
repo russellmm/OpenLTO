@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.0.17):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.1.0):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -42,6 +42,8 @@
 | Stop at any point and keep what's finished | Done | |
 | After a crash or lost connection, continue with the next backup | Partly | Files saved so far count. The file that was being written starts over |
 | Network folders | Partly | As drives that the system has connected, not by address with a password |
+| Files from the internet, straight to the tape: models and datasets on Hugging Face, and links to single files | Done | Since 1.1.0. Downloaded into memory and compared with their checksums there. Tried with practice tapes, and with the real Hugging Face up to choosing files. Not tried with a real tape |
+| Folders on other websites, and links that need a password | Not yet | |
 | Split a file that's larger than a tape | Not yet | |
 | Permissions, owners, links, extra streams and attributes | Not yet | Files, folders and dates are kept. Links that another program put on a tape are restored on Linux, if they stay in the folder you restore to |
 | Snapshots on Linux (Btrfs, LVM, ZFS) | Not yet | |

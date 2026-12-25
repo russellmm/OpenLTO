@@ -1,5 +1,6 @@
 //! Paths on disk and on tape.
 
+use crate::web;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 /// The same path in the form that has no 260-character limit on Windows, and where every name means exactly what it says,
@@ -47,6 +48,9 @@ pub fn plain(path: &Path) -> PathBuf {
 /// the original path back.
 pub fn on_tape(path: &Path) -> Option<(Vec<String>, String)> {
     let path = plain(path);
+    if let Some(address) = path.to_str().filter(|p| web::is_address(p)) {
+        return web::place(address);
+    }
     let mut parts = vec![];
     let mut origin = String::new();
     for c in path.components() {

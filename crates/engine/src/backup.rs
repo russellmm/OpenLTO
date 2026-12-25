@@ -2,7 +2,9 @@
 
 use crate::choose::{Amount, Plan};
 use crate::history::gone_notes;
-use crate::queue::{Queue, READERS};
+use crate::net::{Downloads, CONNECTIONS};
+use crate::queue::{Contents, Queue, Supply, READERS};
+use crate::web::{Sum, NOTE};
 use crate::{paths, Frozen, Problem, Progress, Through, Watch};
 use openlto_drive::tape::Writer;
 use openlto_drive::Drive;
@@ -12,6 +14,7 @@ use openlto_ltfs::{name, Entry, Error, File, Reader, Result, Session, Source, Ti
 use openlto_scsi::Transport;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The folder on tape that all backups go in.
 pub const TOP: &str = "OpenLTO";
@@ -30,6 +33,10 @@ pub struct Job {
     pub name: String,
     /// Memory for reading ahead, in bytes.
     pub buffer: usize,
+    /// The same for files that have to be downloaded. A lot helps: a tape is faster than most connections.
+    pub web_buffer: u64,
+    /// How long to keep trying while nothing at all comes through from the internet.
+    pub web_patience: Duration,
     /// The list of files is saved each time this many bytes were written, so that a lost connection costs no more than
     /// that. Each time takes a few seconds, because the tape stops.
     pub save_every: u64,
@@ -45,7 +52,7 @@ pub struct Job {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { name: "Backup".into(), buffer: 1 << 30, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
+        Job { name: "Backup".into(), buffer: 1 << 30, web_buffer: 4 << 30, web_patience: Duration::from_secs(600), save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
     }
 }
 
@@ -127,21 +134,27 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
 
     // The folders' own dates, for when everything is in them.
     let mut dates: Vec<(Vec<String>, Times)> = vec![];
-    let files: Vec<_> = plan.items.iter().filter(|i| !i.dir).collect();
+    let files: Vec<_> = plan.items.iter().filter(|i| !i.dir && i.web.is_none()).collect();
     let queue = Queue::new(files, job.buffer, job.frozen.as_deref());
-    let mut progress = Progress { all_files: plan.total.files, all_bytes: plan.total.bytes, ..Progress::default() };
+    let online: Vec<_> = plan.items.iter().filter_map(|i| i.web.as_deref()).collect();
+    let any_online = !online.is_empty();
+    let downloads = Downloads::new(online, plan.web.as_deref(), job.web_buffer, job.web_patience);
+    let mut progress = Progress { all_files: plan.total.files, all_bytes: plan.total.bytes, to_fetch: plan.items.iter().filter(|i| i.web.is_some()).map(|i| i.size).sum(), ..Progress::default() };
     let result = std::thread::scope(|scope| {
         for _ in 0..READERS {
             scope.spawn(|| queue.work());
         }
+        for _ in 0..if any_online { CONNECTIONS } else { 0 } {
+            scope.spawn(|| downloads.work());
+        }
         // However this ends, the readers have to be let go, or the scope would wait for them forever.
-        let _stop = StopAtEnd(&queue);
+        let _stop = StopAtEnd(&queue, &downloads);
         // The readers fill the memory in the meantime.
         if plan.total.files > 0 {
             session.get_ready()?;
         }
         watch.step("Writing");
-        let (mut n, mut unsaved) = (0, 0u64);
+        let (mut from_disk, mut from_web, mut unsaved) = (0, 0, 0u64);
         for item in &plan.items {
             if watch.stop() {
                 end = End::Stopped;
@@ -153,6 +166,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
             if item.dir {
                 source.times = times(item.modified);
                 source.xattrs.extend(item.origin.iter().map(|o| Xattr { key: ORIGIN.into(), value: o.clone().into_bytes() }));
+                source.xattrs.extend(item.note.iter().map(|n| Xattr { key: NOTE.into(), value: n.clone().into_bytes() }));
                 source.xattrs.extend(gone_notes(&item.gone));
                 match session.add_dir(&refs(&to), &source) {
                     Ok(()) => dates.push((to, source.times)),
@@ -162,12 +176,14 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
                 continue;
             }
             progress.now = paths::plain(&item.from).display().to_string();
-            if !supply(&queue, n, &mut progress, watch) {
+            let (supply, count): (&dyn Supply, _) = if item.web.is_some() { (&downloads, &mut from_web) } else { (&queue, &mut from_disk) };
+            let n = *count;
+            *count += 1;
+            if !refilled(supply, n, &mut progress, watch) {
                 end = End::Stopped;
                 break;
             }
-            let taken = queue.take(n);
-            n += 1;
+            let taken = supply.next(n);
             let mut problem = |what: String| problems.push(Problem { path: paths::plain(&item.from), what });
             let (opened, data) = match taken {
                 Ok(t) => t,
@@ -176,16 +192,22 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
                     continue;
                 }
             };
-            (source.times, source.read_only) = (times(opened.modified), opened.read_only);
+            source.times = times(opened.map_or(item.modified, |o| o.modified));
+            source.read_only = opened.map_or(item.read_only, |o| o.read_only);
+            source.xattrs.extend(item.note.iter().map(|n| Xattr { key: NOTE.into(), value: n.clone().into_bytes() }));
             if let (Some(own), Some(new)) = (item.from.file_name(), to.last()) {
                 if name::tidy(&own.to_string_lossy()) != *new {
                     problem(format!("On tape, this file has the same name as another one in this folder, so it was saved as \"{new}\""));
                 }
             }
-            let mut data = Counted { data, progress: &mut progress, watch, queue: &queue, n: n - 1, stopped: false };
+            let mut data = Counted { data, progress: &mut progress, watch, supply, n, stopped: false };
             match session.add_file(&refs(&to), &source, &mut data) {
                 Ok(added) => {
-                    if data.data.changed {
+                    // It was compared in memory already. This says the same about what the tape was given.
+                    if matches!(item.web.as_deref().map(|w| &w.sum), Some(Sum::Sha256(s)) if !s.eq_ignore_ascii_case(&added.sha256)) {
+                        problem("It isn't the same as on the website, so don't rely on this copy".into());
+                    }
+                    if data.data.changed() {
                         problem("It changed during the backup, so the copy may not be usable".into());
                     }
                     stored.files += 1;
@@ -269,10 +291,11 @@ fn set_dates<T: Transport>(session: &mut Session<'_, '_, T>, dates: &[(Vec<Strin
     dates.iter().try_for_each(|(path, times)| session.date(&refs(path), *times))
 }
 
-struct StopAtEnd<'q, 'a>(&'q Queue<'a>);
+struct StopAtEnd<'q, 'a>(&'q Queue<'a>, &'q Downloads<'a>);
 impl Drop for StopAtEnd<'_, '_> {
     fn drop(&mut self) {
         self.0.stop();
+        self.1.stop();
     }
 }
 
@@ -290,34 +313,36 @@ fn why(e: &std::io::Error) -> String {
 }
 
 /// Waits until there's enough in memory to keep the tape moving for a while. Says no if somebody wants to stop.
-fn supply(queue: &Queue<'_>, n: usize, progress: &mut Progress, watch: &mut dyn Watch) -> bool {
-    queue.refill(n, &mut |full| {
-        progress.buffer = full;
+fn refilled(supply: &dyn Supply, n: usize, progress: &mut Progress, watch: &mut dyn Watch) -> bool {
+    supply.refill(n, &mut |full| {
+        (progress.buffer, progress.fetched) = (full, supply.fetched());
+        progress.waiting = progress.fetched.is_some();
         watch.progress(progress);
         !watch.stop()
     });
+    progress.waiting = false;
     !watch.stop()
 }
 
 /// Keeps track of how much was read, and lets a person stop in the middle of a large file.
-struct Counted<'c, 'q, 'a> {
-    data: crate::queue::Taking<'q, 'a>,
+struct Counted<'c, 'q> {
+    data: Box<dyn Contents + 'q>,
     progress: &'c mut Progress,
     watch: &'c mut dyn Watch,
-    queue: &'q Queue<'a>,
+    supply: &'q dyn Supply,
     n: usize,
     stopped: bool,
 }
 
-impl std::io::Read for Counted<'_, '_, '_> {
+impl std::io::Read for Counted<'_, '_> {
     fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
-        if !supply(self.queue, self.n, self.progress, self.watch) {
+        if !refilled(self.supply, self.n, self.progress, self.watch) {
             self.stopped = true;
             return Err(std::io::Error::other("Stopped"));
         }
         let n = self.data.read(to)?;
         self.progress.bytes += n as u64;
-        self.progress.buffer = self.queue.fullness();
+        (self.progress.buffer, self.progress.fetched) = (self.supply.fullness(), self.supply.fetched());
         self.watch.progress(self.progress);
         Ok(n)
     }

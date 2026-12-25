@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// More than this in one folder can't be looked through by eye anyway.
-const MOST: usize = 2000;
+pub const MOST: usize = 2000;
 
 /// What's in a folder, or the places to start from.
 pub fn list(path: Option<&str>, practice: &Path) -> Answer {

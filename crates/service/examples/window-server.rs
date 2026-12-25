@@ -19,6 +19,10 @@ use std::time::Duration;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // For another website to play Hugging Face: see tools/pretend-hub.mjs.
+    if let Ok(site) = std::env::var("PRETEND_HUB") {
+        openlto_web::pretend(&site);
+    }
     let (port, folder) = (args[0].parse::<u16>().expect("a port"), &args[1]);
     let tapes: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
     let pretend = (!tapes.is_empty()).then(|| Pretend::new(tapes));
@@ -188,7 +192,7 @@ fn answer(mut s: TcpStream, service: &Home, port: u16) -> std::io::Result<()> {
     let kind = match path {
         "/" | "/index.html" => "text/html",
         "/style.css" => "text/css",
-        "/basics.js" | "/lists.js" | "/choose.js" | "/screens.js" | "/files.js" | "/tools.js" | "/tapes.js" | "/health.js" | "/keys.js" | "/previews.js" | "/space.js" | "/labels.js" | "/copy.js" | "/data.js" | "/app.js" => "text/javascript",
+        "/basics.js" | "/lists.js" | "/online.js" | "/choose.js" | "/screens.js" | "/files.js" | "/tools.js" | "/tapes.js" | "/health.js" | "/keys.js" | "/previews.js" | "/space.js" | "/labels.js" | "/copy.js" | "/data.js" | "/app.js" => "text/javascript",
         _ => return reply("404 Not Found", "text/plain", b""),
     };
     let file = if path == "/" { "index.html" } else { &path[1..] };

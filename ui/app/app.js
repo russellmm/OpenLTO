@@ -161,7 +161,7 @@ const find = () => later(async () => { const q = view.find; if (!q.trim()) retur
 
 /* ---------- clicks ---------- */
 const CLICKS = {
-  ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS,
+  ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS, ...WEB_CLICKS,
   // Clicked again, the menu leads back to the list.
   go: v => { if (v === 'backup') { if (view.screen === 'backup') view.making = false; if (!folders.has('')) open(''); } go(v); }, allbackups: () => { view.making = false; go('backup'); }, goon: () => { view.making = true; go('backup'); }, ask: v => ASK[v](), close: () => $('#dialog').close(), stop: async () => { $('#dialog').close(); await call('stop'); if (data.job) { data.job.stopping = true; draw(); } },
   new: () => { view.making = true; plan = { ...fresh(), check: data.settings.check }; view.step = 0; view.part = 'folders'; view.find = ''; recount(); open(''); go('backup'); },
@@ -231,6 +231,7 @@ const ALL = {
   folders: on => { treeList().forEach(e => pick(e.path, on)); },
 };
 const INPUTS = {
+  ...WEB_INPUTS,
   files: t => { wish.text = t.value; draw(); later(() => narrow({})); }, filetype: t => narrow({ type: t.value }), filetape: t => narrow({ tape: t.value }), fileshow: t => narrow({ show: t.value }),
   name: t => { plan.name = t.value; plan.saved = data.jobs.some(j => j.name === t.value); later(compare); }, find: t => { view.find = t.value; hits = null; draw(); find(); }, query: t => { view.query = t.value; found = null; draw(); search(); },
   larger: t => { plan.larger = +t.value; recount(); }, years: t => { plan.years = Math.max(0, +t.value); plan.since = +t.value > 0 ? yearsAgo(+t.value) : +t.value < 0 ? plan.since : null; recount(); },
@@ -259,6 +260,8 @@ document.addEventListener('submit', async e => {
   }
   try {
     if ('save' in d) return await saveList(f);
+    if ('weblook' in d) return void (web.text.trim() && await webLook(web.text));
+    if ('token' in d) return await saveToken(f);
     if (d.test) return await beginTest(f);
     if (d.remove) return await removeTape(f);
     if (d.named) return await renameTape(f);

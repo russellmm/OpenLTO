@@ -1,16 +1,18 @@
 //! What goes on the tape, what doesn't, and why not.
 
+use crate::web::{self, Listing, Sum, Web, WebFile};
 use crate::{paths, Problem};
 use openlto_ltfs::{name, Time};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// What a person picked. An empty rule rules nothing out.
 #[derive(Debug, Clone, Default)]
 pub struct Choice {
-    /// Drives, folders and single files.
+    /// Drives, folders and single files. Also addresses on the internet: see [`crate::web`].
     pub include: Vec<PathBuf>,
     /// Unchecked folders and files. Something inside one of these can be in `include` again: the closest one counts.
     pub leave_out: Vec<PathBuf>,
@@ -24,6 +26,10 @@ pub struct Choice {
     pub older_than: Option<Time>,
     pub skip_hidden: bool,
     pub skip_system: bool,
+    /// For files from the internet.
+    pub web: Option<Arc<dyn Web>>,
+    /// The checksums somebody gave for links, by their address.
+    pub sums: BTreeMap<String, Sum>,
 }
 
 /// Why something was left out.
@@ -87,6 +93,10 @@ pub struct Item {
     pub origin: Option<String>,
     /// For a folder: names that were in it at the last backup and aren't anymore.
     pub gone: Vec<String>,
+    /// For a file that has to be downloaded.
+    pub web: Option<Arc<WebFile>>,
+    /// The version of a model's folder.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -109,12 +119,14 @@ pub struct Plan {
     pub removed: Amount,
     /// It would say nothing that backup doesn't.
     pub nothing_new: bool,
+    /// How files from the internet are fetched.
+    pub web: Option<Arc<dyn Web>>,
 }
 
 impl Plan {
     /// Goes through everything that was chosen. `stop` is asked now and then, since a large disk takes a while.
     pub fn make(choice: &Choice, stop: &dyn Fn() -> bool) -> io::Result<Plan> {
-        let exact = |list: &[PathBuf]| list.iter().map(|p| paths::exact(p)).collect::<io::Result<Vec<_>>>();
+        let exact = |list: &[PathBuf]| list.iter().filter(|p| !web::is_web(p)).map(|p| paths::exact(p)).collect::<io::Result<Vec<_>>>();
         let mut walk = Walk {
             include: exact(&choice.include)?.into_iter().map(paths::as_on_disk).collect(),
             leave_out: exact(&choice.leave_out)?,
@@ -137,6 +149,7 @@ impl Plan {
             }
             walk.start(start)?;
         }
+        walk.online()?;
         walk.plan.tidy_names();
         Ok(walk.plan)
     }
@@ -286,7 +299,7 @@ impl Walk<'_> {
         let modified = meta.and_then(|m| m.modified().ok()).map_or_else(Time::now, Time::from);
         let created = meta.and_then(|m| m.created().ok()).map(Time::from);
         self.made.insert(to.clone());
-        self.plan.items.push(Item { from, to, dir: true, size: 0, created, modified, read_only: false, origin, gone: vec![] });
+        self.plan.items.push(Item { from, to, dir: true, size: 0, created, modified, read_only: false, origin, gone: vec![], web: None, note: None });
     }
 
     fn chosen_itself(&self, path: &Path) -> bool {
@@ -396,6 +409,131 @@ impl Walk<'_> {
         self.types.contains(&t).then_some(Why::Type(t))
     }
 
+    /// Adds what was chosen on the internet.
+    fn online(&mut self) -> io::Result<()> {
+        let texts = |list: &[PathBuf]| -> Vec<String> { list.iter().filter_map(|p| p.to_str().filter(|p| web::is_hub(p)).map(|p| p.trim_end_matches('/').to_string())).collect() };
+        let links: Vec<String> = self.choice.include.iter().filter_map(|p| p.to_str().filter(|p| web::is_address(p) && !web::is_hub(p)).map(String::from)).collect();
+        if links.is_empty() && !self.choice.include.iter().any(|p| web::is_web(p)) {
+            return Ok(());
+        }
+        let source = self.choice.web.clone().ok_or_else(|| io::Error::other("Files from the internet can't be backed up here"))?;
+        self.plan.web = Some(source.clone());
+        let picks = Picks { yes: texts(&self.choice.include), no: texts(&self.choice.leave_out) };
+        let mut repos: Vec<&str> = vec![];
+        for p in &picks.yes {
+            let (repo, _) = web::repo(p).ok_or_else(|| io::Error::other(format!("OpenLTO doesn't know what this address is: {p}")))?;
+            repos.push(repo);
+        }
+        repos.sort_unstable();
+        repos.dedup();
+        for repo in repos {
+            let listing = source.list(repo, self.stop)?;
+            if (self.stop)() {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped"));
+            }
+            self.repo(repo, listing, &picks);
+        }
+        for address in links {
+            let sum = self.choice.sums.get(&address).cloned().unwrap_or(Sum::Unknown);
+            let file = source.link(&address, sum, self.stop)?;
+            self.link(address, file);
+        }
+        Ok(())
+    }
+
+    /// One file, which goes where its address says. Rules don't apply: somebody chose exactly this one.
+    fn link(&mut self, address: String, file: WebFile) {
+        let names: Vec<String> = file.path.split('/').map(String::from).collect();
+        if let Some((n, problem)) = names.iter().find_map(|n| Some((n, name::problem(n)?))) {
+            self.plan.problems.push(Problem { path: address.into(), what: format!("It can't be stored: \"{n}\" {problem}") });
+            return;
+        }
+        let site = web::place(&address).map(|p| p.1).unwrap_or_default();
+        for depth in 1..names.len() {
+            self.web_dir(&site, names[..depth].to_vec(), file.modified, None);
+        }
+        self.web_file(address, names, file);
+    }
+
+    fn web_dir(&mut self, site: &str, to: Vec<String>, modified: Time, note: Option<String>) {
+        if self.made.insert(to.clone()) {
+            let from = format!("{site}{}", to[1..].join("/"));
+            let origin = (to.len() == 1).then(|| site.to_string());
+            self.plan.items.push(Item { from: from.into(), to, dir: true, size: 0, created: None, modified, read_only: false, origin, gone: vec![], web: None, note });
+        }
+    }
+
+    fn web_file(&mut self, address: String, to: Vec<String>, f: WebFile) {
+        self.plan.types.entry(type_at(&to)).or_default().add(f.size);
+        self.plan.total.add(f.size);
+        let (size, modified, note) = (f.size, f.modified, Some(f.version.clone()));
+        self.plan.items.push(Item { from: address.into(), to, dir: false, size, created: None, modified, read_only: false, origin: None, gone: vec![], web: Some(Arc::new(f)), note });
+    }
+
+    fn repo(&mut self, repo: &str, listing: Listing, picks: &Picks) {
+        let Some((top, _)) = paths::on_tape(Path::new(repo)) else { return };
+        let Listing { mut files, commit, modified } = listing;
+        // The files of a folder stay together, and come before the folders in it.
+        files.sort_by_cached_key(|f| {
+            let mut names: Vec<(bool, String)> = f.path.split('/').map(|n| (true, n.to_string())).collect();
+            if let Some(last) = names.last_mut() {
+                last.0 = false;
+            }
+            names
+        });
+        for f in files {
+            let whole = format!("{repo}/{}", f.path);
+            let names: Vec<String> = f.path.split('/').map(String::from).collect();
+            // It comes from somewhere else, and must not lead anywhere on a tape or a disk.
+            if names.iter().any(|n| matches!(n.as_str(), "" | "." | "..")) {
+                self.plan.problems.push(Problem { path: whole.into(), what: "Its name can't be used as a path".into() });
+                continue;
+            }
+            let why = match picks.closest(&whole) {
+                None => continue,
+                Some((false, at)) => Some(Why::Unchecked(at.into())),
+                // Rules don't apply to something somebody checked by itself.
+                Some((true, at)) => self.why_not_online(&f, &names, repo, at),
+            };
+            let to = [&top[..], &names].concat();
+            if let Some(why) = why {
+                if matches!(why, Why::Type(_)) {
+                    self.plan.types.entry(type_at(&to)).or_default().add(f.size);
+                }
+                self.plan.left_out.entry(why).or_default().add(f.size);
+                continue;
+            }
+            if let Some((n, problem)) = names.iter().find_map(|n| Some((n, name::problem(n)?))) {
+                self.plan.problems.push(Problem { path: whole.into(), what: format!("It can't be stored: \"{n}\" {problem}") });
+                continue;
+            }
+            // The folders on the way there.
+            for depth in 1..to.len() {
+                self.web_dir(web::SITE, to[..depth].to_vec(), modified, (depth == top.len()).then(|| commit.clone()));
+            }
+            self.web_file(whole, to, f);
+        }
+    }
+
+    /// `at` is what was checked that this file is in.
+    fn why_not_online(&self, f: &WebFile, names: &[String], repo: &str, at: &str) -> Option<Why> {
+        let (c, own) = (self.choice, at.strip_prefix(repo).unwrap_or_default().split('/').filter(|n| !n.is_empty()).count());
+        if own == names.len() {
+            return None;
+        }
+        if let Some(p) = names[own..names.len() - 1].iter().find_map(|n| c.folder_names.iter().find(|p| fits(p, n))) {
+            return Some(Why::FolderName(p.clone()));
+        }
+        if c.larger_than.is_some_and(|n| f.size > n) {
+            return Some(Why::TooLarge);
+        }
+        if c.older_than.is_some_and(|limit| f.modified < limit) {
+            return Some(Why::TooOld);
+        }
+        let t = type_at(names);
+        self.types.contains(&t).then_some(Why::Type(t))
+    }
+
     fn file(&mut self, from: PathBuf, name: &str, to: Vec<String>, meta: &Metadata, why: Option<Why>) {
         if !meta.is_file() && !meta.is_symlink() {
             // Sockets, pipes and devices have no contents to keep.
@@ -415,7 +553,7 @@ impl Walk<'_> {
         self.plan.total.add(size);
         let modified = meta.modified().map_or_else(|_| Time::now(), Time::from);
         let created = meta.created().ok().map(Time::from);
-        self.plan.items.push(Item { from, to, dir: false, size, created, modified, read_only: meta.permissions().readonly(), origin: None, gone: vec![] });
+        self.plan.items.push(Item { from, to, dir: false, size, created, modified, read_only: meta.permissions().readonly(), origin: None, gone: vec![], web: None, note: None });
     }
 }
 
@@ -432,6 +570,20 @@ pub fn made_by_windows(meta: &Metadata) -> bool {
 #[cfg(not(windows))]
 pub fn made_by_windows(_: &Metadata) -> bool {
     false
+}
+
+/// What was checked and unchecked on Hugging Face.
+struct Picks {
+    yes: Vec<String>,
+    no: Vec<String>,
+}
+
+impl Picks {
+    /// The closest thing above that was checked or unchecked, and which it was.
+    fn closest(&self, path: &str) -> Option<(bool, &str)> {
+        let all = self.yes.iter().map(|p| (true, p)).chain(self.no.iter().map(|p| (false, p)));
+        all.filter(|(_, p)| web::within(path, p)).max_by_key(|(yes, p)| (p.len(), *yes)).map(|(yes, p)| (yes, p.as_str()))
+    }
 }
 
 /// Hidden, system, and only in the cloud.

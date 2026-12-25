@@ -7,6 +7,7 @@
 use crate::backup::{refs, ORIGIN, TOP};
 use crate::choose::{Amount, Item, Plan};
 use crate::paths;
+use crate::web::NOTE;
 use openlto_ltfs::index::Xattr;
 use openlto_ltfs::{name, Dir, Entry, Index, Time};
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,8 @@ pub enum Kept {
         run: usize,
         length: u64,
         modified: Time,
+        /// The checksum it has on Hugging Face, if it came from there.
+        web: Option<String>,
     },
     Folder(Folder),
 }
@@ -151,7 +154,7 @@ impl Folder {
         for (name, entry) in &dir.entries {
             match entry {
                 Entry::File(f) => {
-                    self.inside.insert(name.clone(), Kept::File { run, length: f.length, modified: f.times.modified });
+                    self.inside.insert(name.clone(), Kept::File { run, length: f.length, modified: f.times.modified, web: f.xattrs.iter().find(|x| x.key == NOTE).map(|x| String::from_utf8_lossy(&x.value).into_owned()) });
                 }
                 Entry::Dir(d) => match self.inside.get_mut(name) {
                     Some(Kept::Folder(old)) => old.cover(d, run),
@@ -249,7 +252,7 @@ fn starts_with(path: &[String], top: &[String]) -> bool {
 }
 
 impl Plan {
-    /// A file counts as changed if its size or its date is different.
+    /// A file counts as changed if its size or its date is different. One on Hugging Face goes by its checksum there.
     pub fn compare(&self, before: &History, damaged: &Damaged) -> Changes {
         let mut c = Changes { keep: vec![false; self.items.len()], nothing: true, ..Changes::default() };
         // What's in the plan again, and whether to look inside for things that are gone.
@@ -261,12 +264,13 @@ impl Plan {
             }
             c.keep[i] = match old {
                 Some(Kept::Folder(f)) if item.dir => f.modified != item.modified,
-                Some(Kept::File { run, length, modified }) if !item.dir => {
+                Some(Kept::File { run, length, modified, web }) if !item.dir => {
                     let bad = !damaged.is_empty() && {
                         let (volume, path) = before.place(*run, &item.to);
                         damaged.contains(&(volume.to_string(), path.join("/")))
                     };
-                    *length != item.size || *modified != item.modified || bad
+                    let changed = if item.web.is_some() { *web != item.note } else { *modified != item.modified };
+                    *length != item.size || changed || bad
                 }
                 _ => true,
             };
@@ -289,7 +293,7 @@ impl Plan {
                 for depth in 1..=path.len() {
                     let to = &path[..depth];
                     let Some(Kept::Folder(f)) = before.files.find(to).filter(|_| !planned.contains(to)) else { continue };
-                    extra.insert(to, Item { from: to.iter().collect::<PathBuf>(), to: to.to_vec(), dir: true, size: 0, created: None, modified: f.modified, read_only: false, origin: f.origin.clone(), gone: vec![] });
+                    extra.insert(to, Item { from: to.iter().collect::<PathBuf>(), to: to.to_vec(), dir: true, size: 0, created: None, modified: f.modified, read_only: false, origin: f.origin.clone(), gone: vec![], web: None, note: None });
                     needed.insert(&path[..depth - 1]);
                 }
             }

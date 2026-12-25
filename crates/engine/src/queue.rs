@@ -17,6 +17,27 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
+/// Where a backup gets the contents of its files.
+pub trait Supply {
+    /// If nothing of file `n` is there yet, waits for a good supply. `meanwhile` hears how full the memory is, several times
+    /// a second, and says whether to go on waiting.
+    fn refill(&self, n: usize, meanwhile: &mut dyn FnMut(f32) -> bool);
+    /// Takes the next file out, in order. Also what it was like when it was opened, if it's one on a disk.
+    fn next(&self, n: usize) -> io::Result<(Option<Opened>, Box<dyn Contents + '_>)>;
+    fn fullness(&self) -> f32;
+    /// Bytes downloaded so far, if that's where it comes from.
+    fn fetched(&self) -> Option<u64> {
+        None
+    }
+}
+
+pub trait Contents: Read {
+    /// The file changed while it was being read, so the copy may be a mix of old and new.
+    fn changed(&self) -> bool {
+        false
+    }
+}
+
 const PIECE: usize = 1 << 20;
 /// How many files may be waiting. They all take some memory, even empty ones.
 const AHEAD: usize = 100_000;
@@ -223,6 +244,26 @@ impl<'a> Queue<'a> {
     }
 }
 
+impl Supply for Queue<'_> {
+    fn refill(&self, n: usize, meanwhile: &mut dyn FnMut(f32) -> bool) {
+        Queue::refill(self, n, meanwhile);
+    }
+
+    fn next(&self, n: usize) -> io::Result<(Option<Opened>, Box<dyn Contents + '_>)> {
+        self.take(n).map(|(o, t)| (Some(o), Box::new(t) as Box<dyn Contents>))
+    }
+
+    fn fullness(&self) -> f32 {
+        Queue::fullness(self)
+    }
+}
+
+impl Contents for Taking<'_, '_> {
+    fn changed(&self) -> bool {
+        self.changed
+    }
+}
+
 impl Queue<'_> {
     /// From a snapshot if another program has it open for writing. It could be locked, or change while it's being read.
     fn open(&self, path: &Path) -> io::Result<File> {
@@ -331,7 +372,7 @@ mod tests {
             if n != usize::MAX {
                 std::fs::write(&from, vec![i as u8; n]).unwrap();
             }
-            Item { from, to: vec![], dir: false, size: if n == usize::MAX { 5 } else { n as u64 }, created: None, modified: Time::default(), read_only: false, origin: None, gone: vec![] }
+            Item { from, to: vec![], dir: false, size: if n == usize::MAX { 5 } else { n as u64 }, created: None, modified: Time::default(), read_only: false, origin: None, gone: vec![], web: None, note: None }
         }).collect()
     }
 
