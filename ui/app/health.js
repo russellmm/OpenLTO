@@ -29,10 +29,12 @@ function overTime(points) {
   const top = Math.max(.05, ...list.map(p => p.twice));
   return html`<h3>Rewritten, job by job</h3><div class="bars few" role="img" aria-label="From ${day(list[0].when)} to ${day(list.at(-1).when)}, at most ${share100(top)}"><small>${share100(top)}</small><div>${list.map(p => html`<span title="${KINDS_OF_WORK[p.kind]}, ${when(p.when)}: ${share100(p.twice)} of ${size(p.wrote)}"><i style="height:${Math.max(1, p.twice / top * 100)}%"></i></span>`)}</div><small>0%</small></div><p class="soft">From ${day(list[0].when)} on the left to ${day(list.at(-1).when)} on the right. Jobs under 4 GB aren’t included, because they’re too small to tell you much.</p>`;
 }
+/** What a tape is called, with its grade and the number that stays the same whatever it's called. */
+const tapeTitle = (serial, name, grade) => html`<div class="row" style="justify-content:flex-start;margin:0"><h2 style="margin:0">${name}</h2>${grade ? gradeTag(grade) : ''}</div><p class="soft" style="margin:2px 0 10px">Serial number ${serial}${data.tapes.some(t => t.serial === serial) ? '' : ' · Not in your list'}</p>`;
 function healthDialog(serial) {
   const h = healthOf(serial), t = data.tapes.find(t => t.serial === serial), name = t?.name || data.drive?.tape?.label || serial; if (!h) return;
   const last = h.points.find(p => p.life_written != null || p.loads != null), row = (name, value) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`;
-  const now = () => html`<div class="row" style="justify-content:flex-start;margin:0 0 8px"><h2 style="margin:0">${name}</h2>${h.lately.grade ? gradeTag(h.lately.grade) : ''}</div><div class="scroll tested">
+  const now = () => html`${tapeTitle(serial, name, h.lately.grade)}<div class="scroll tested">
     ${noteTexts(h).map(([kind, text]) => note(kind, text))}
     <p>${h.points.length ? 'OpenLTO records how this tape performs in every backup, check, restore and test, so you can see whether it’s getting worse.' : 'There’s no history yet. From now on, OpenLTO records how this tape performs in every backup, check, restore and test.'}</p>
     ${h.read || h.lately.grade ? html`<dl class="lines close">${h.lately.grade ? row('Grade based on', basedOn(h.lately)) : ''}${!h.read ? '' : row('Last fully checked', h.points.some(p => p.whole && p.when === h.read) ? when(h.read) : `Never. Written ${day(h.read)}`)}${last?.loads != null ? row('Put in a drive', count(last.loads, 'time')) : ''}${last?.life_written != null ? row('Total written', size(last.life_written)) : ''}${last?.life_read != null ? row('Total read', size(last.life_read)) : ''}</dl>` : ''}
