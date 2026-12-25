@@ -90,7 +90,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
 ```
-sudo apt install ./openlto_1.0.4_amd64.deb
+sudo apt install ./openlto_1.0.5_amd64.deb
 ```
 
 It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. For other systems, there's a `.tar.gz` with the same files and a short README.

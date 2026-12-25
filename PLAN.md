@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-24, version 1.0.4):** every planned feature for 1.0 is built. Backups, checks, restores, encryption and copying a tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but nobody has tried a real drive with it yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-24, version 1.0.5):** every planned feature for 1.0 is built. Backups, checks, restores, encryption and copying a tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but nobody has tried a real drive with it yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
