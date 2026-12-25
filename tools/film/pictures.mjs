@@ -1,9 +1,16 @@
 import { open, sleep } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = 'F:/Claude/OpenLTO/docs/pictures';
-// node pictures.mjs after drive health: only these.
+// node pictures.mjs after drive health: only these. node pictures.mjs during: only the backup.
 const only = process.argv.slice(3), stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
+// Moves everything in a copy of the made-up data to a few minutes ago, so that the pictures say "Today" on any day.
+function lately(folder) {
+  const all = ['jobs', 'activity', 'tapes', 'health'].map(n => [`${folder}/${n}.json`]).map(([f]) => [f, JSON.parse(fs.readFileSync(f, 'utf8'))]);
+  const later = Math.round(Date.now() / 1000) - 480 - Math.max(...all.find(([f]) => f.endsWith('activity.json'))[1].map(a => a.ended || a.started));
+  const move = v => { if (v && typeof v === 'object') for (const k of Object.keys(v)) if (typeof v[k] === 'number' && ['started', 'ended', 'made', 'written', 'when', 'since'].includes(k) && v[k] > 1e9) v[k] += later; else move(v[k]); };
+  for (const [f, v] of all) { move(v); fs.writeFileSync(f, JSON.stringify(v, null, 1)); }
+}
 async function after() {
-  copy(r + '/B-shown2', `${r}/pic-${stamp}-b`);
+  copy(r + '/B-shown2', `${r}/pic-${stamp}-b`); lately(`${r}/pic-${stamp}-b`);
   const p = await open({ data: `${r}/pic-${stamp}-b`, tape: r + '/tape1', dsf: 1.5, port: 8796 });
   const s = async (n, code, ms = 700) => { if (only.length && !only.includes(n)) return; await p.js(code); await sleep(ms); await p.shot(`${out}/${n}.png`); console.log(n); };
   await sleep(3500);
@@ -19,7 +26,7 @@ async function after() {
   await p.close();
 }
 async function during() {
-  copy(r + '/A-shown2', `${r}/pic-${stamp}-a`); copy(r + '/A/tape1', `${r}/pic-${stamp}-tape`);
+  copy(r + '/A-shown2', `${r}/pic-${stamp}-a`); copy(r + '/A/tape1', `${r}/pic-${stamp}-tape`); lately(`${r}/pic-${stamp}-a`);
   const p = await open({ data: `${r}/pic-${stamp}-a`, tape: `${r}/pic-${stamp}-tape`, dsf: 1.5, port: 8797 });
   await sleep(2500);
   await p.js(`CLICKS.new(); await pause(500); opened.add('M:\\\\'); await open('M:\\\\'); await pause(300); pick('M:\\\\Photos', true); pick('M:\\\\Videos', true); plan.name = 'Photos and videos'; draw(); await pause(2000)`);
@@ -28,4 +35,4 @@ async function during() {
   for (let i = 0; i < 200; i++) { const s = await p.js(`return data.job?.step === 'writing' ? data.job.done.bytes / data.job.all.bytes : 0`); if (s > .42) break; await sleep(300); }
   await p.shot(out + '/backing-up.png'); console.log('backing-up'); await p.close();
 }
-await Promise.all(process.argv[2] === 'after' ? [after()] : [after(), during()]); process.exit(0);
+await Promise.all(process.argv[2] === 'after' ? [after()] : process.argv[2] === 'during' ? [during()] : [after(), during()]); process.exit(0);

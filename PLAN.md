@@ -93,7 +93,7 @@
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
-| Temperature of the SAS card | Windows | LSI SAS2 cards. Since 1.0.9 also while there's no tape drive on it |
+| Temperature of the SAS card | Windows | LSI SAS2 cards, also while the tape drive is off (since 1.0.10) |
 | Stops a job if the drive gets too hot | Done | |
 | More than one drive | Not yet | |
 | Tape libraries and autoloaders | Not planned | |
