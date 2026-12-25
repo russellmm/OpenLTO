@@ -85,7 +85,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 There's nothing to download yet, so [build it yourself](#build-it-yourself) first.
 
-**Windows:** the program you built is also the setup file. Run `target\release\openlto-window.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file.
+**Windows:** make a copy of `target\release\openlto-window.exe`, name it `OpenLTO-Setup.exe`, run it and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To update, close OpenLTO and run the newer setup file.
 
 **Linux (Ubuntu 24.04 or newer):** `tools/build-linux.sh` puts a `.deb` in the `dist` folder. Install it:
 
@@ -103,7 +103,7 @@ You need [Rust](https://rustup.rs). On Linux, you also need the [libraries for T
 cargo build --release -p openlto-app
 ```
 
-The program is `target/release/openlto-window` (`openlto-window.exe` on Windows, which is also the setup file). On Linux, `tools/build-linux.sh` makes the packages. To run the tests, which use pretend tapes and never touch a real drive:
+The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). On Linux, `tools/build-linux.sh` makes the packages. To run the tests, which use pretend tapes and never touch a real drive:
 
 ```
 cargo test --workspace
