@@ -1555,6 +1555,14 @@ fn renaming_a_tape() {
     b.ask("erase", json!({ "tape": "REAL2", "typed": "For now", "name": "Empty" }));
     assert_eq!((on_tape("REAL2"), named("REAL2")), (both("Empty", "Empty"), json!("Empty")));
 
+    // A full test gives the tape its name at the end, and is still about the same one.
+    b.ask("test_drive", json!({ "tape": "REAL2", "typed": "Empty", "name": "Tested", "gb": 1 }));
+    b.wait();
+    std::thread::sleep(Duration::from_millis(1100));
+    rename("REAL2", "Pictures");
+    let past = b.ask("everything", json!({}))["activity"].clone();
+    assert_eq!((&past[0]["kind"], &past[0]["tape_name"], &past[0]["name"], &past[1]["tape_name"]), (&json!("test"), &json!("Pictures"), &json!("Drive test"), &json!("For now")), "{past:#}");
+
     let practice = b.tape("Practice");
     rename(&practice, "Play");
     b.backup(&practice, json!({ "include": [b.at("in/a.txt")] }));

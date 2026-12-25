@@ -640,11 +640,12 @@ impl Library {
             (t.renamed, t.name, since) = (on_tape.is_none_or(|n| n != name), name.clone(), t.made);
         }
         self.save("tapes.json", &*lock(&self.tapes))?;
-        // The history says what the tape is called now, so that it can be found. Before `made`, it held something else.
-        for r in lock(&self.activity).iter_mut().filter(|r| r.started >= since) {
-            if r.tape == serial && r.tape_name == old {
-                r.tape_name = name.clone();
-                if r.kind == "check" && r.name == old {
+        // The history says what the tape is called now, so that it can be found. What ended before `made` was about something
+        // else. A full test makes the tape new at its end, so it still counts.
+        for r in lock(&self.activity).iter_mut().filter(|r| r.ended.is_none_or(|e| e >= since)) {
+            if r.tape == serial {
+                let was = std::mem::replace(&mut r.tape_name, name.clone());
+                if r.kind == "check" && r.name == was {
                     r.name = name.clone();
                 }
             }
