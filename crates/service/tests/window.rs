@@ -58,6 +58,18 @@ impl Bench {
         self.service.call(name, args).expect_err(name)
     }
 
+    /// A waiting job looks for its tape every now and then. Whoever asks for something just then hears that OpenLTO is busy.
+    fn refused_calmly(&self, name: &str, args: Value) -> String {
+        let begun = Instant::now();
+        loop {
+            let said = self.refused(name, args.clone());
+            if !said.contains("still busy") || begun.elapsed() > Duration::from_secs(10) {
+                return said;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn at(&self, p: &str) -> String {
         self.dir.join(p).display().to_string()
     }
@@ -279,6 +291,25 @@ impl Door for Desk {
     fn card(&self, _: bool) -> Option<i32> {
         Some(61)
     }
+}
+
+/// A card without a drive on it.
+struct Bare;
+
+impl Door for Bare {
+    fn open(&self) -> openlto_scsi::Result<Option<AnyLink>> {
+        Ok(None)
+    }
+    fn card(&self, _: bool) -> Option<i32> {
+        Some(42)
+    }
+}
+
+#[test]
+fn the_cards_temperature_without_a_drive() {
+    let mut b = Bench::new("bare");
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(Bare)).unwrap();
+    assert_eq!(b.ask("drive", json!({})), json!({ "state": "none", "card": 42 }));
 }
 
 #[test]
@@ -668,7 +699,8 @@ fn two_copies_on_real_tapes() {
     assert_eq!((&j["copy"], &j["need"]["copy"], &j["need"]["another"], &j["need"]["name"], &j["need"]["left"]["files"]), (&json!(2), &json!(true), &json!(false), &json!("Home"), &json!(3)), "{j:#}");
     assert_eq!((states(), b.ask("drive", json!({}))["state"].clone()), (vec!["missing".to_string(), "ok".into()], json!("empty")));
     for tape in ["REAL1", "REAL2"] {
-        assert!(b.refused("remove_tape", json!({ "tape": tape, "typed": "" })).contains("using that tape"));
+        let said = b.refused_calmly("remove_tape", json!({ "tape": tape, "typed": "" }));
+        assert!(said.contains("using that tape"), "{said}");
     }
     // What changes while it waits comes along.
     fs::write(b.dir.join("in/late.txt"), "late").unwrap();
@@ -894,7 +926,8 @@ fn copying_a_tape() {
             let need = j["need"].clone();
             asked.push(format!("{} {}", need["role"].as_str().unwrap(), need["name"].as_str().unwrap()));
             for tape in ["REAL1", "REAL2"] {
-                assert!(b.refused("remove_tape", json!({ "tape": tape, "typed": "" })).contains("using that tape"));
+                let said = b.refused_calmly("remove_tape", json!({ "tape": tape, "typed": "" }));
+                assert!(said.contains("using that tape"), "{said}");
             }
             put(need["tape"].as_str().unwrap());
             while b.ask("job", json!({}))["step"] == "waiting" {
@@ -1657,7 +1690,7 @@ fn a_backup_that_takes_several_tapes() {
     put("REAL1");
     while b.ask("drive", json!({}))["state"] != "ready" {}
     assert!(b.refused("next_tape", json!({ "tape": "REAL1" })).contains("already part"));
-    assert!(b.refused("prepare_tape", json!({ "tape": "REAL1", "typed": "One", "name": "x" })).contains("using that tape"));
+    assert!(b.refused_calmly("prepare_tape", json!({ "tape": "REAL1", "typed": "One", "name": "x" })).contains("using that tape"));
     assert!(b.refused("check", json!({ "tape": "REAL1" })).contains("still busy"));
     b.ask("eject", json!({}));
     let practice = b.tape("Practice");
