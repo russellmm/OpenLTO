@@ -15,6 +15,7 @@ async function after() {
   const s = async (n, code, ms = 700) => { if (only.length && !only.includes(n)) return; await p.js(code); await sleep(ms); await p.shot(`${out}/${n}.png`); console.log(n); };
   await sleep(3500);
   await s('overview', `go('overview')`);
+  await s('saved', `view.making = false; go('backup')`);
   await s('files', `view.pictures = true; go('files'); await pause(2500); await narrow({ type: 'Photos', text: '.jpg' }); await pause(5000); const b = $$('.pictures button').find(b => b.textContent.includes('IMG_2119')); b.click(); await pause(900)`, 1500);
   await s('tapes', `go('tapes'); CLICKS.tape('DM23110582')`);
   await s('health', `healthDialog('DM19020077')`);

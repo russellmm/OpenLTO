@@ -33,6 +33,7 @@ async function backup() {
   await sleep(2500);
   f.say('Pick the folders you want to keep');
   await f.hold(1.2);
+  await f.click(by('go', 'backup'), { wait: 700 });
   await f.click(`$('[data-new]')`, { wait: 900 });
   await f.type(`$('#name')`, 'Photos and videos');
   await f.click(by('open', 'M:\\'), { wait: 700, after: .4 });

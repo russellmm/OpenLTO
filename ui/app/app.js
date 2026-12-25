@@ -1,6 +1,6 @@
 // What happens when somebody clicks, and keeping up with what OpenLTO is doing.
 let data = null;
-const view = { screen: 'overview', step: 0, part: 'folders', find: '', tape: '', tapeSort: 'name', tapeDown: false, tapeFind: '', tapeKind: 'all', query: '', by: 'job', group: '', to: 'original', folder: '', existing: 'both' };
+const view = { screen: 'overview', making: false, step: 0, part: 'folders', find: '', tape: '', tapeSort: 'name', tapeDown: false, tapeFind: '', tapeKind: 'all', query: '', by: 'job', group: '', to: 'original', folder: '', existing: 'both' };
 
 function draw() {
   if (!data) return;
@@ -162,21 +162,22 @@ const find = () => later(async () => { const q = view.find; if (!q.trim()) retur
 /* ---------- clicks ---------- */
 const CLICKS = {
   ...FILE_CLICKS, ...TOOL_CLICKS, ...TAPE_CLICKS, ...HEALTH_CLICKS, ...KEY_CLICKS, ...PREVIEW_CLICKS, ...SPACE_CLICKS, ...LABEL_CLICKS, ...COPY_CLICKS, ...DATA_CLICKS,
-  go: v => { if (v === 'backup' && !folders.has('')) open(''); go(v); }, ask: v => ASK[v](), close: () => $('#dialog').close(), stop: async () => { $('#dialog').close(); await call('stop'); if (data.job) { data.job.stopping = true; draw(); } },
-  new: () => { plan = { ...fresh(), check: data.settings.check }; view.step = 0; view.part = 'folders'; view.find = ''; recount(); open(''); go('backup'); },
+  // Clicked again, the menu leads back to the list.
+  go: v => { if (v === 'backup') { if (view.screen === 'backup') view.making = false; if (!folders.has('')) open(''); } go(v); }, allbackups: () => { view.making = false; go('backup'); }, goon: () => { view.making = true; go('backup'); }, ask: v => ASK[v](), close: () => $('#dialog').close(), stop: async () => { $('#dialog').close(); await call('stop'); if (data.job) { data.job.stopping = true; draw(); } },
+  new: () => { view.making = true; plan = { ...fresh(), check: data.settings.check }; view.step = 0; view.part = 'folders'; view.find = ''; recount(); open(''); go('backup'); },
   part: v => { view.part = v; draw(); }, step: v => { view.step = +v; draw(); }, retry: v => open(v), open: v => { opened.has(v) ? (opened.delete(v), draw()) : (opened.add(v), open(v)); },
   unrule: (v, d) => { v === 'types' ? plan.types.delete(d.value) : plan.names.splice(plan.names.indexOf(d.value), 1); recount(); },
-  start: () => start('backup', { ...planned(), fresh: plan.again }).then(ok => { if (ok) { plan.saved = true; plan.again = false; view.step = 0; } }),
-  savejob: async () => { try { await call('save_backup', planned()); plan.saved = true; await refresh(); await plans(); go('overview'); } catch (e) { fail(e); } },
+  start: () => start('backup', { ...planned(), fresh: plan.again }).then(ok => { if (ok) { plan.saved = true; plan.again = false; view.step = 0; view.making = false; } }),
+  savejob: async () => { try { await call('save_backup', planned()); plan.saved = true; view.making = false; await refresh(); await plans(); go('backup'); } catch (e) { fail(e); } },
   day: v => { const d = plan.when.days, n = +v; plan.when.days = d.includes(n) ? d.filter(x => x !== n) : [...d, n].sort(); draw(); },
   startnow: async () => { await call('start_now'); await plans(); }, notnow: async () => { await call('not_now'); await plans(); },
-  job: v => { const b = data.jobs.find(j => j.name === v); if (b.elsewhere) return elsewhere(b); load(data.jobs.find(j => j.name === v)); view.step = 0; view.part = 'folders'; open(''); go('backup'); },
+  job: v => { const b = data.jobs.find(j => j.name === v); if (b.elsewhere) return elsewhere(b); load(data.jobs.find(j => j.name === v)); view.making = true; view.step = 0; view.part = 'folders'; open(''); go('backup'); },
   run: v => { const j = data.jobs.find(j => j.name === v); if (j.elsewhere) return elsewhere(j); start('backup', { name: j.name, wanted: j.wanted, tape: j.tape, second: j.second, check: j.check, everything: j.everything, when: j.when }); },
   later: async () => { try { await call('next_tape', { tape: '' }); } catch (e) { fail(e); } }, single: () => { wish = { ...all(), show: 'one-tape' }; list_ = null; file = null; go('files'); },
-  forget: forgetDialog, forgetnow: async name => { try { await call('forget_job', { name }); if (plan.name === name) plan.saved = false; $('#dialog').close(); await refresh(); await plans(); } catch (e) { fail(e); } },
+  forget: forgetDialog, forgetnow: async name => { try { await call('forget_job', { name }); if (plan.name === name) { plan = { ...fresh(), check: data.settings.check }; view.making = false; recount(); } $('#dialog').close(); await refresh(); await plans(); } catch (e) { fail(e); } },
   lost: async () => { $('#dialog').close(); try { await call('next_tape', { tape: '' }); } catch (e) { fail(e); } },
   next: async v => { try { await call('next_tape', { tape: v }); } catch (e) { fail(e); } },
-  tape: v => { view.tape = v; draw(); }, use: v => { plan.tape = v; if (plan.second === v) plan.second = ''; compare(); if (!folders.has('')) open(''); go('backup'); }, check: v => start('check', { tape: v }),
+  tape: v => { view.tape = v; draw(); }, use: v => { plan.tape = v; if (plan.second === v) plan.second = ''; compare(); if (!folders.has('')) open(''); view.making = true; go('backup'); }, check: v => start('check', { tape: v }),
   eject: async () => { try { await meanwhile('Ejecting the tape…', 'The drive winds it back first, which can take a minute or two.', 'eject', {}); $('#dialog').close(); } catch (e) { fail(e); } },
   read: async () => { try { view.tape = await meanwhile('Reading the tape…', 'OpenLTO is reading the list of files on it. Nothing on the tape changes.', 'read_tape', {}); $('#dialog').close(); go(data.job ? 'overview' : 'tapes'); } catch (e) { fail(e); } },
   browse: v => { view.by = 'tape'; view.group = data.tapes.find(t => t.serial === v).name; shown = null; view.query = ''; go('restore'); },
