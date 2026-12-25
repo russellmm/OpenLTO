@@ -49,6 +49,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 
 - Each tape gets a grade, from Excellent to Poor, based on how much the drive had to rewrite and retry. Every backup, check, restore and test counts, without any extra work for the drive.
 - Compare all your tapes, with the best one at the top. A tape you remove from your list stays there under its serial number.
+- Rename a tape at any time, even if it isn't in the drive. OpenLTO goes by serial numbers, so your files and backups aren't affected.
 - See how a tape does over the years, and get a warning when it's doing worse than usual.
 - Get a reminder when a tape hasn't been checked in a long time.
 - Watch the drive's temperature, errors and hours of use, and know when it needs cleaning. On Windows, OpenLTO also shows how warm an LSI SAS2 card is, even while the drive is off.

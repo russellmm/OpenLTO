@@ -50,6 +50,9 @@ pub struct Now {
     pub need: Option<Need>,
     /// Which copy of a backup this is, if it's made twice: 1 or 2.
     pub copy: u8,
+    /// The tapes it's known to need from the start, besides the first one.
+    #[serde(skip)]
+    pub tapes: Vec<String>,
 }
 
 /// A tape somebody has to put in.
@@ -88,6 +91,8 @@ pub struct Running {
     /// Somebody does something with a tape while it waits.
     hands: AtomicBool,
     given: Mutex<Option<String>>,
+    /// The tapes that belong to what's going on now.
+    tapes: Mutex<Vec<String>>,
 }
 
 /// Said when something else can't start yet.
@@ -114,6 +119,7 @@ impl Drop for Between {
 impl Drop for Alone {
     fn drop(&mut self) {
         *lock(&self.0.now) = None;
+        lock(&self.0.tapes).clear();
         // It doesn't wait for a tape anymore, whichever way it ended.
         self.0.waiting.store(false, Ordering::SeqCst);
         self.0.taken.store(false, Ordering::SeqCst);
@@ -155,6 +161,11 @@ impl Running {
             Some(n) if n.used.iter().any(|t| t == tape) => Err("OpenLTO is using that tape for the current job.".into()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the job that's running has anything to do with this tape.
+    pub fn uses(&self, tape: &str) -> bool {
+        lock(&self.tapes).iter().any(|t| t == tape)
     }
 
     /// Whether the drive can't be asked anything right now.
@@ -260,6 +271,7 @@ impl Reporter {
             r.tapes.push(tape.name.clone());
         }
         (r.tape, r.tape_name) = (tape.serial.clone(), tape.name.clone());
+        lock(&self.running.tapes).push(tape.serial.clone());
         self.library.record(self.record.clone());
     }
 
@@ -427,6 +439,7 @@ fn begin(alone: Alone, running: &Arc<Running>, library: &Arc<Library>, first: No
         text: "Running".into(),
         ..Record::default()
     };
+    *lock(&running.tapes) = first.tapes.iter().cloned().chain([record.tape.clone()]).collect();
     record.id = library.record(record.clone());
     record.pass = record.id;
     library.record(record.clone());
@@ -566,7 +579,7 @@ impl Backup {
             }
             watch.wind(library.fill(tape), needs / known.capacity.max(1) as f64, plan.total.bytes);
             // Gone again when this part of the backup is.
-            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), ..self.job.clone() };
+            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), ..self.job.clone() };
             let before = counted(&known, &mut drive);
             let out = {
                 let (mut w, _) = Writer::begin(&mut drive, tape).map_err(say)?;
@@ -631,7 +644,7 @@ pub fn backup(running: &Arc<Running>, library: &Arc<Library>, saved: KnownJob, c
         }
         copies.reverse();
     }
-    let first = Now { kind: "backup".into(), name: name.clone(), tape_name: copies[0].name.clone(), step: "looking".into(), check, copy: twice.into(), ..Now::default() };
+    let first = Now { kind: "backup".into(), name: name.clone(), tape_name: copies[0].name.clone(), step: "looking".into(), check, copy: twice.into(), tapes: copies.iter().map(|t| t.serial.clone()).collect(), ..Now::default() };
     let work = Backup { choice, job: Job { name, check, ..Job::default() }, all_of_it: everything || fresh, twice };
     begin(alone, running, library, first, copies[0].serial.clone(), move |library, watch| {
         library.remember_job(saved)?;
@@ -903,7 +916,7 @@ pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(Strin
     let name = if count == 1 { last } else { format!("{last} and {} more", files(count as u64 - 1).split(' ').next().unwrap_or_default()) };
     // Only folders were picked, if there are no files.
     let Some(first_tape) = tapes.first().map(|t| &t.0).or(picks.first().map(|p| &p.0)).cloned() else { return Err("These files aren't on your tapes anymore.".into()) };
-    let first = Now { kind: "restore".into(), name, tape_name: library.tape(&first_tape)?.name, step: "getting-ready".into(), all: all.into(), ..Now::default() };
+    let first = Now { kind: "restore".into(), name, tape_name: library.tape(&first_tape)?.name, step: "getting-ready".into(), all: all.into(), tapes: tapes.iter().map(|t| t.0.clone()).collect(), ..Now::default() };
     begin(alone, running, library, first, first_tape, move |library, watch| {
         let mut done = Amount::default();
         let (mut problems, mut skipped, mut stopped) = (vec![], 0, false);

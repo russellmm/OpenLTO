@@ -31,6 +31,8 @@ const BLOCK: usize = 64 << 20;
 
 /// Everything on the old tape, and how far it is.
 pub struct Transfer {
+    /// The new tape gets this name, if somebody renamed it.
+    pub rename: Option<String>,
     /// The LTFS number of the old tape.
     pub uuid: String,
     folders: Vec<(Vec<String>, Source)>,
@@ -176,6 +178,7 @@ impl Transfer {
         files.sort_by_key(|(_, f)| order(volume, f));
         let all = Amount { files: files.len() as u64, bytes: files.iter().map(|f| f.1.length).sum() };
         Transfer {
+            rename: None,
             uuid: volume.index.uuid.clone(),
             largest: files.iter().map(|f| f.1.length).max().unwrap_or(0),
             folders, files, all, next: 0, read: Amount::default(), written: Amount::default(), unknown: 0, problems: vec![],
@@ -266,6 +269,9 @@ impl Transfer {
     fn unload_locked<T: Transport>(&mut self, w: &mut Writer<'_, T>, serial: &str, load: &Load, watch: &mut dyn Watch) -> Result<(Volume, Ended)> {
         watch.step("Copying to the tape");
         let mut session = Session::begin(w, true)?;
+        if let Some(name) = &self.rename {
+            session.rename(name)?;
+        }
         let index = &session.volume().index;
         let new = Base { volume: index.uuid.clone(), serial: serial.into(), tape: index.name.clone(), path: String::new(), generation: 0 };
         for (path, from) in &self.folders {

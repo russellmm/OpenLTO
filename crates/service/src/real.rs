@@ -62,6 +62,8 @@ pub struct Real {
 pub struct Loaded {
     pub serial: String,
     pub label: String,
+    /// OpenLTO made it an LTFS tape, according to its chip.
+    pub ours: bool,
     /// Its chip says that nothing was ever written to it.
     pub blank: bool,
     /// Its chip says that something on it is encrypted.
@@ -99,11 +101,13 @@ impl Real {
                 State::Problem(p) => return Err(format!("The drive isn't ready: {p}.")),
             }
         }
-        let c = openlto_drive::Cartridge::from_chip(&d.attributes(0).map_err(say)?);
+        let chip = d.attributes(0).map_err(say)?;
+        let ours = chip.iter().any(|a| a.id == 0x0800 && a.text() == "OpenLTO");
+        let c = openlto_drive::Cartridge::from_chip(&chip);
         if c.serial.is_empty() {
             return Err("The tape doesn't have a serial number, so OpenLTO can't tell it from others.".into());
         }
-        Ok((d, Loaded { serial: c.serial, label: c.label, blank: c.contents == Some(Contents::NeverUsed), encrypted: c.encrypted }))
+        Ok((d, Loaded { serial: c.serial, label: c.label, ours, blank: c.contents == Some(Contents::NeverUsed), encrypted: c.encrypted }))
     }
 
     /// Gives the drive the tape's key, if it has one. Other tapes don't notice anything of this.

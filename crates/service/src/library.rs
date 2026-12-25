@@ -59,6 +59,17 @@ pub struct KnownTape {
     /// The number of its key, if it's encrypted. `Keys` knows, and this is only for showing it.
     #[serde(default, skip_deserializing)]
     pub key: String,
+    /// Somebody gave it another name, and the list of files on the tape itself still has the old one. It gets the new one
+    /// with the next backup.
+    #[serde(default)]
+    pub renamed: bool,
+}
+
+impl KnownTape {
+    /// The name to write on the tape with the next list of files.
+    pub fn new_name(&self) -> Option<String> {
+        self.renamed.then(|| self.name.clone())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,7 +524,16 @@ impl Library {
             openlto_ltfs::Error::NotLtfs(_) => "OpenLTO can't read what's on this tape. It can read LTFS tapes, and tapes from Uranium Backup.".to_string(),
             e => say(e),
         })?;
-        self.introduce(&t.serial, &volume.index.name);
+        // It may have been renamed since the last backup to it, here or on another computer. Then only this list or the chip
+        // knows. A long name doesn't fit on the chip, and other programs may leave an old one there.
+        let named = &volume.index.name;
+        let cut = t.label.len() + 4 > openlto_ltfs::ON_CHIP && named.starts_with(&t.label);
+        let on_chip = Some(t.label.clone()).filter(|l| t.ours && !volume.foreign && !l.is_empty() && !cut);
+        let name = self.tape(&t.serial).ok().and_then(|k| k.new_name()).or(on_chip).unwrap_or(named.clone());
+        self.introduce(&t.serial, &name);
+        if let Some(k) = lock(&self.tapes).iter_mut().find(|k| k.serial == t.serial) {
+            k.renamed = name != *named;
+        }
         let written = volume.index.updated.seconds;
         self.learn(&t.serial, &mut drive, volume)?;
         if let Some(k) = lock(&self.tapes).iter_mut().find(|k| k.serial == t.serial && k.used.files > 0) {
@@ -547,7 +567,7 @@ impl Library {
         // It stays where it's kept, whatever happens to what's on it.
         let (kept, notes) = all.iter().find(|t| t.serial == serial).map(|t| (t.kept.clone(), t.notes.clone())).unwrap_or_default();
         all.retain(|t| t.serial != serial);
-        all.insert(0, KnownTape { serial: serial.into(), name: name.into(), capacity: 0, free: 0, used: Amounts::default(), made: now(), written: None, cut_off: false, real: true, kept, notes, program: String::new(), key: String::new() });
+        all.insert(0, KnownTape { serial: serial.into(), name: name.into(), capacity: 0, free: 0, used: Amounts::default(), made: now(), written: None, cut_off: false, real: true, kept, notes, program: String::new(), key: String::new(), renamed: false });
     }
 
     pub fn new_tape(&self, name: &str, gb: u64) -> Answer<String> {
@@ -564,7 +584,7 @@ impl Library {
         };
         let capacity = gb * 1_000_000_000 + FOR_INDEX;
         Tape::create(&self.practice_folder().join(&serial), &serial, capacity).map_err(|e| format!("Couldn't make a practice tape: {e}."))?;
-        lock(&self.tapes).push(KnownTape { serial: serial.clone(), name: name.clone(), capacity: gb * 1_000_000_000, free: 0, used: Amounts::default(), made: now(), written: None, cut_off: false, real: false, kept: String::new(), notes: String::new(), program: String::new(), key: String::new() });
+        lock(&self.tapes).push(KnownTape { serial: serial.clone(), name: name.clone(), capacity: gb * 1_000_000_000, free: 0, used: Amounts::default(), made: now(), written: None, cut_off: false, real: false, kept: String::new(), notes: String::new(), program: String::new(), key: String::new(), renamed: false });
         self.format(&serial, &name, None)?;
         Ok(serial)
     }
@@ -603,6 +623,47 @@ impl Library {
             None => return Err("OpenLTO doesn't know that tape.".into()),
         }
         self.save("tapes.json", &*lock(&self.tapes))
+    }
+
+    /// Gives a tape another name. Everything else goes by its serial number, so nothing is lost that way. The tape itself
+    /// gets it with the next backup, and its chip as soon as possible: see [`Library::name_chip`].
+    pub fn rename_tape(&self, serial: &str, name: &str) -> Answer<()> {
+        let old = self.tape(serial)?.name;
+        let name = self.free_name(name, Some(serial))?;
+        if name == old {
+            return Ok(());
+        }
+        // The list of files on this computer is the same as the one on the tape, so it says which name that has.
+        let on_tape = self.kept_book(serial).map(|b| b.name.clone());
+        let mut since = 0;
+        if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
+            (t.renamed, t.name, since) = (on_tape.is_none_or(|n| n != name), name.clone(), t.made);
+        }
+        self.save("tapes.json", &*lock(&self.tapes))?;
+        // The history says what the tape is called now, so that it can be found. Before `made`, it held something else.
+        for r in lock(&self.activity).iter_mut().filter(|r| r.started >= since) {
+            if r.tape == serial && r.tape_name == old {
+                r.tape_name = name.clone();
+                if r.kind == "check" && r.name == old {
+                    r.name = name.clone();
+                }
+            }
+            r.tapes.iter_mut().filter(|t| **t == old).for_each(|t| *t = name.clone());
+        }
+        self.save_activity();
+        Ok(())
+    }
+
+    /// Writes a tape's name on its chip, if it's at hand, so that other computers see it before the next backup. The chip of
+    /// a tape in another program's own format stays as it is.
+    pub fn name_chip(&self, serial: &str) -> Answer<()> {
+        let known = self.tape(serial)?;
+        if !known.program.is_empty() || known.real && !self.real.holds(serial) {
+            return Ok(());
+        }
+        let mut drive = if known.real { self.real.with_locked(serial, &known.name, None)?.0 } else { self.insert(serial)? };
+        let (mut w, _) = Writer::begin(&mut drive, serial).map_err(say)?;
+        openlto_ltfs::name_on_chip(&mut w, &known.name).map_err(say)
     }
 
     pub fn free_name(&self, name: &str, except: Option<&str>) -> Answer<String> {
@@ -648,6 +709,9 @@ impl Library {
         }
         let (mut w, _) = Writer::begin(&mut drive, serial).map_err(say)?;
         let v = openlto_ltfs::format(&mut w, name, "").map_err(say)?;
+        if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
+            t.renamed = false;
+        }
         self.learn(serial, &mut drive, v)
     }
 
@@ -700,7 +764,10 @@ impl Library {
         {
             let mut all = lock(&self.tapes);
             if let Some(t) = all.iter_mut().find(|t| t.serial == serial) {
-                (t.name, t.free, t.used) = (volume.index.name.clone(), free, size_of(&volume.index.root).into());
+                (t.free, t.used) = (free, size_of(&volume.index.root).into());
+                if !t.renamed || t.name == volume.index.name {
+                    (t.name, t.renamed) = (volume.index.name.clone(), false);
+                }
                 t.cut_off = volume.state == State::CutOff;
                 t.program = if volume.foreign { volume.index.creator.clone() } else { String::new() };
                 if t.real {
@@ -870,7 +937,7 @@ impl Library {
             let mut entries: Vec<(&String, &Kept)> = folder.inside.iter().collect();
             entries.sort_by_cached_key(|(n, k)| (matches!(k, Kept::File { .. }), n.to_lowercase()));
             let shown: Vec<Value> = entries.iter().take(MOST_SHOWN).map(|(n, k)| kept(n, &join(path, n), k)).collect();
-            return Ok(json!({ "entries": shown, "count": entries.len(), "size": Amounts::from(folder.amount()), "missing": h.missing.as_ref().map(|b| &b.tape) }));
+            return Ok(json!({ "entries": shown, "count": entries.len(), "size": Amounts::from(folder.amount()), "missing": h.missing.as_ref().map(|b| self.tape(&b.serial).map_or(b.tape.clone(), |t| t.name)) }));
         }
         let book = self.book(serial)?;
         let Some(Entry::Dir(d)) = Self::find(&book, path) else { return Err(gone()) };

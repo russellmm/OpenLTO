@@ -446,6 +446,18 @@ impl Service {
                 self.running.leave_alone(&tape)?;
                 l.remove_tape(&tape, &text(&args, "typed")?).map(|()| Value::Null)
             }
+            "rename_tape" => {
+                let tape = text(&args, "tape")?;
+                if self.running.uses(&tape) {
+                    return Err("OpenLTO is using that tape for the current job. You can rename it when that's done.".into());
+                }
+                l.rename_tape(&tape, &text(&args, "name")?)?;
+                // While something else has the drive, the chip has to wait for the next backup. That's no reason to complain.
+                if let Ok(_hands) = self.running.hands() {
+                    let _ = l.name_chip(&tape);
+                }
+                Ok(Value::Null)
+            }
             "describe_tape" => l.describe_tape(&text(&args, "tape")?, &text(&args, "kept")?, &text(&args, "notes")?).map(|()| Value::Null),
             "file" => self.catalog.file(args["id"].as_i64().unwrap_or(0), l),
             "newest_place" => self.catalog.newest_place(args["folder"].as_i64().unwrap_or(0)),

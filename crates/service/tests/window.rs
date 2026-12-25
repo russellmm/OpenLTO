@@ -1440,6 +1440,147 @@ fn removing_tapes() {
     assert_eq!((on(&b, "a.txt"), &b.ask("everything", json!({}))["tapes"].as_array().unwrap().iter().any(|t| t["name"] == "Photos")), (1, &true));
 }
 
+/// What a tape is called, by the list of files on it and by its chip.
+fn names_on(at: &Path) -> (String, String) {
+    let mut v = VirtualDrive::new();
+    v.insert(Tape::open(at).unwrap()).unwrap();
+    let mut d = openlto_drive::Drive::new(v);
+    while !matches!(d.state().unwrap(), openlto_drive::State::Ready) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let chip = openlto_drive::Cartridge::from_chip(&d.attributes(0).unwrap()).label;
+    (openlto_ltfs::Volume::open(&mut d).unwrap().index.name, chip)
+}
+
+#[test]
+fn renaming_a_tape() {
+    let mut b = Bench::new("rename");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    let take = || drop(desk.0.lock().unwrap().take());
+    let put = |serial: &str| {
+        take();
+        let at = b.dir.join(serial);
+        desk.0.lock().unwrap().insert(if at.exists() { Tape::open(&at).unwrap() } else { Tape::create(&at, serial, 5_000_000_000).unwrap() }).unwrap();
+        while b.ask("drive", json!({}))["state"] != "ready" {}
+    };
+    // Looks at the tape itself, and leaves it in the drive.
+    let on_tape = |serial: &str| {
+        take();
+        let names = names_on(&b.dir.join(serial));
+        put(serial);
+        names
+    };
+    let both = |list: &str, chip: &str| (list.to_string(), chip.to_string());
+    let rename = |tape: &str, name: &str| b.ask("rename_tape", json!({ "tape": tape, "name": name }));
+    let named = |serial: &str| b.ask("everything", json!({}))["tapes"].as_array().unwrap().iter().find(|t| t["serial"] == serial).unwrap()["name"].clone();
+    for (serial, name) in [("REAL2", "Other"), ("REAL1", "Old")] {
+        put(serial);
+        b.ask("prepare_tape", json!({ "tape": serial, "typed": serial, "name": name }));
+    }
+    let wanted = json!({ "include": [b.at("in")] });
+    assert_eq!(b.backup("REAL1", wanted.clone())["text"], "Verified");
+    b.ask("describe_tape", json!({ "tape": "REAL1", "kept": "Safe", "notes": "" }));
+
+    for (name, why) in [("  ", "Give the tape a name"), ("oTHER", "already a tape named"), (&"x".repeat(61), "up to 60"), ("a\u{1}b", "up to 60")] {
+        let said = b.refused("rename_tape", json!({ "tape": "REAL1", "name": name }));
+        assert!(said.contains(why), "{said}");
+    }
+    assert!(b.refused("rename_tape", json!({ "tape": "REAL9", "name": "x" })).contains("isn't in OpenLTO's list"));
+    assert_eq!((named("REAL1"), on_tape("REAL1")), (json!("Old"), both("Old", "Old")));
+
+    // It's in the drive, so its chip has the new name right away. Nothing is written on the tape itself.
+    rename("REAL1", " Photos 2026 ");
+    assert_eq!(on_tape("REAL1"), both("Old", "Photos 2026"));
+    let all = b.ask("everything", json!({}));
+    assert_eq!((&all["activity"][0]["tape_name"], &all["tapes"][0]["kept"], &all["jobs"][0]["tape"]), (&json!("Photos 2026"), &json!("Safe"), &json!("REAL1")), "{all:#}");
+    assert_eq!((&b.ask("backups", json!({}))[0]["tape_name"], &b.ask("search", json!({ "text": "a.txt" }))["hits"][0]["tape_name"]), (&json!("Photos 2026"), &json!("Photos 2026")));
+    // Reading the tape doesn't bring the old name back, and neither does a restart or a backup without anything new.
+    b.ask("check", json!({ "tape": "REAL1" }));
+    let r = b.wait();
+    assert_eq!((&r["text"], &r["name"], named("REAL1")), (&json!("Verified"), &json!("Photos 2026"), json!("Photos 2026")));
+    assert_eq!(b.backup("REAL1", wanted.clone())["text"], "Nothing has changed");
+    b.ask("read_tape", json!({}));
+    assert_eq!(named("REAL1"), "Photos 2026");
+    let elsewhere = |folder: &str| {
+        let s = Service::with_drive(&b.dir.join(folder), Box::new(desk.clone())).unwrap();
+        s.call("read_tape", json!({})).unwrap();
+        s.call("everything", json!({})).unwrap()["tapes"][0]["name"].clone()
+    };
+    assert_eq!((elsewhere("data"), elsewhere("another computer")), (json!("Photos 2026"), json!("Photos 2026")));
+
+    // It isn't there, so only the list has the new name for now. The next backup writes it on the tape.
+    put("REAL2");
+    rename("REAL1", "Trip");
+    assert_eq!(named("REAL1"), "Trip");
+    assert_eq!(on_tape("REAL2"), both("Other", "Other"));
+    assert_eq!(on_tape("REAL1"), both("Old", "Photos 2026"));
+    assert!(b.refused("erase", json!({ "tape": "REAL1", "typed": "Photos 2026", "name": "x" })).contains("nothing was erased"));
+    fs::write(b.dir.join("in/new.txt"), "new").unwrap();
+    let r = b.backup("REAL1", wanted.clone());
+    assert_eq!((&r["text"], &r["tape_name"], &r["done"]["files"], named("REAL1")), (&json!("Verified"), &json!("Trip"), &json!(1), json!("Trip")), "{r:#}");
+    assert_eq!((on_tape("REAL1"), elsewhere("a third one")), (both("Trip", "Trip"), json!("Trip")));
+    // Everything is still there, the earlier backup included, and comes back.
+    let runs = b.ask("backups", json!({}));
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    b.ask("restore", json!({ "picks": [{ "tape": "REAL1", "path": runs[0]["path"] }], "to": b.at("out"), "existing": "both" }));
+    let r = b.wait();
+    assert_eq!((&r["text"], &r["done"]["files"]), (&json!("Restored"), &json!(4)), "{r:#}");
+
+    // Not in the middle of a job with this tape. Another one is fine, but its chip has to wait.
+    fs::write(b.dir.join("in/more.txt"), "more").unwrap();
+    desk.1.store(true, Ordering::SeqCst);
+    b.ask("backup", json!({ "name": "Things", "wanted": wanted, "tape": "REAL1", "check": true }));
+    let said = b.refused("rename_tape", json!({ "tape": "REAL1", "name": "Late" }));
+    rename("REAL2", "Copy");
+    desk.1.store(false, Ordering::SeqCst);
+    assert!(said.contains("current job"), "{said}");
+    assert_eq!((&b.wait()["text"], named("REAL1"), named("REAL2")), (&json!("Verified"), json!("Trip"), json!("Copy")));
+
+    // A copy writes the new name, too.
+    b.ask("copy_tape", json!({ "from": "REAL1", "to": "REAL2", "memory": 100_000_000 }));
+    while b.service.busy() {
+        if b.ask("job", json!({}))["step"] == "waiting" {
+            put("REAL2");
+            while b.ask("job", json!({}))["step"] == "waiting" {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(b.wait()["text"], "Copied and verified");
+    assert_eq!((on_tape("REAL2"), named("REAL2")), (both("Copy", "Copy"), json!("Copy")));
+    // Erasing goes by the name it has now, and that one counts afterward.
+    rename("REAL2", "For now");
+    b.ask("erase", json!({ "tape": "REAL2", "typed": "For now", "name": "Empty" }));
+    assert_eq!((on_tape("REAL2"), named("REAL2")), (both("Empty", "Empty"), json!("Empty")));
+
+    let practice = b.tape("Practice");
+    rename(&practice, "Play");
+    b.backup(&practice, json!({ "include": [b.at("in/a.txt")] }));
+    assert_eq!(named(&practice), "Play");
+}
+
+#[test]
+fn renaming_leaves_an_old_tape_as_it_is() {
+    let mut b = Bench::new("rename-old");
+    let at = b.dir.join("tape");
+    uranium_tape::make(&at, "REAL1", &vec![(r"D:\Mail\one.txt", b"one".to_vec())], None, 0);
+    let contents = || fs::read_dir(&at).unwrap().map(|f| f.unwrap().path()).map(|p| (p.clone(), fs::read(p).unwrap())).collect::<Vec<_>>();
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    desk.0.lock().unwrap().insert(Tape::open(&at).unwrap()).unwrap();
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    while b.ask("drive", json!({}))["state"] != "ready" {}
+    b.ask("read_tape", json!({}));
+    let before = contents();
+    b.ask("rename_tape", json!({ "tape": "REAL1", "name": "Old mail" }));
+    b.ask("check", json!({ "tape": "REAL1" }));
+    b.wait();
+    b.ask("read_tape", json!({}));
+    assert_eq!(b.ask("everything", json!({}))["tapes"][0]["name"], "Old mail");
+    assert!(contents() == before, "the tape was changed");
+}
+
 #[test]
 fn a_tape_from_uranium_backup() {
     let mut b = Bench::new("uranium");

@@ -40,7 +40,25 @@ function tapeCard(t) {
     ${t.notes ? html`<p class="notes path">${t.notes}</p>` : ''}<div class="row" style="gap:4px 18px;margin-bottom:12px">${h ? html`<button class="link" data-health="${t.serial}">See its history…</button>` : ''}<button class="link" data-ask="describe">${t.kept || t.notes ? 'Change your notes…' : 'Add where you keep it…'}</button></div>
     ${h?.notes.length ? html`<div class="stack" style="margin-bottom:12px">${noteTexts(h).map(([kind, text]) => note(kind, text))}</div>` : ''}
     ${t.program ? html`<p class="soft" style="margin-bottom:10px">This tape is in another program’s own format. OpenLTO can restore files from it, but can’t add to it.</p>` : ''}${t.cut_off ? note('warn', 'The last backup to this tape was cut off. The files that were already written are safe, and the next backup continues after them.') : ''}
-    <div class="row" style="margin-top:14px">${t.used.files ? html`<button class="go" data-browse="${t.serial}">Browse files</button><button data-check="${t.serial}" ${off}>Check every file</button>` : t.program ? '' : html`<button class="go" data-use="${t.serial}">Use for a backup</button>`}${t.used.files ? html`<button data-copytape="${t.serial}" ${data.job ? raw('disabled') : ''}>Copy to another tape…</button>` : ''}<button data-print="${t.serial}">Print a label…</button><button data-ask="erase" ${off}>Erase…</button><button data-ask="remove" ${data.job && !data.job.need ? raw('disabled') : ''}>${t.real ? 'Remove from list…' : 'Delete…'}</button></div></aside>`;
+    <div class="row" style="margin-top:14px">${t.used.files ? html`<button class="go" data-browse="${t.serial}">Browse files</button><button data-check="${t.serial}" ${off}>Check every file</button>` : t.program ? '' : html`<button class="go" data-use="${t.serial}">Use for a backup</button>`}${t.used.files ? html`<button data-copytape="${t.serial}" ${data.job ? raw('disabled') : ''}>Copy to another tape…</button>` : ''}<button data-rename="${t.serial}">Rename…</button><button data-print="${t.serial}">Print a label…</button><button data-ask="erase" ${off}>Erase…</button><button data-ask="remove" ${data.job && !data.job.need ? raw('disabled') : ''}>${t.real ? 'Remove from list…' : 'Delete…'}</button></div></aside>`;
+}
+/** Everything else goes by a tape's serial number, so it can be renamed at any time. */
+function renameDialog(serial) {
+  const t = data.tapes.find(t => t.serial === serial); if (!t) return;
+  const more = t.program ? 'Nothing on the tape changes. Only OpenLTO uses the new name.' : t.real ? 'Other programs may show the old name until your next backup to this tape.' : '';
+  dialog(html`<form data-named="${serial}"><h2>Rename “${t.name}”</h2><p>Its files, backups and history stay as they are. ${more}${t.real ? ' If you printed a label for it, print a new one.' : ''}</p><label for="tapename"><b>New name</b></label><input type="text" id="tapename" maxlength="60" autocomplete="off" value="${t.name}" style="margin-top:6px"><p id="nameerror" role="alert" style="color:var(--bad);margin-top:8px"></p><div class="row"><button type="button" data-close>Cancel</button><button class="go">Rename</button></div></form>`);
+  $('#tapename').select();
+}
+async function renameTape(form) {
+  const button = $('button.go', form), old = data.tapes.find(t => t.serial === form.dataset.named)?.name;
+  button.disabled = true;
+  // The dialog stays open, so that the name can be corrected.
+  try { await call('rename_tape', { tape: form.dataset.named, name: $('#tapename').value }); } catch (e) { button.disabled = false; $('#nameerror').textContent = String(e.message || e).replaceAll('\'', '’').replace(/"([^"]*)"/g, '“$1”'); return; }
+  if (view.group === old) view.group = '';
+  $('#dialog').close(); list_ = null; file = null; found = null;
+  await refresh();
+  for (const p of basketOf.values()) p.tape_name = data.tapes.find(t => t.serial === p.tape)?.name || p.tape_name;
+  await look(true);
 }
 /** A real tape only leaves the list. A practice tape is deleted. */
 async function askRemove() {
@@ -62,5 +80,6 @@ async function removeTape(form) {
   await refresh();
 }
 const TAPE_CLICKS = {
+  rename: renameDialog,
   tapesort: id => { if (view.tapeSort === id) view.tapeDown = !view.tapeDown; else (view.tapeSort = id, view.tapeDown = ['holds', 'free', 'written'].includes(id)); draw(); },
 };

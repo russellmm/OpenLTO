@@ -70,14 +70,7 @@ pub fn format<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str) ->
     v.state = State::Clean;
 
     // Nice to have. A tape is complete without them, so a drive that refuses one doesn't spoil the format.
-    let mut text = v.index.name.clone();
-    while text.len() > 159 {
-        text.pop();
-    }
-    let mut text = text.into_bytes();
-    text.resize(160, 0);
     let extras = [
-        vec![Attribute { id: note::NAME_ENCODING, format: 0, value: vec![0x81] }, Attribute { id: note::NAME, format: 2, value: text }],
         vec![Attribute::ascii(note::BARCODE, barcode, 32)],
         vec![Attribute { id: note::VOLUME_ID, format: 0, value: v.label.uuid.clone().into_bytes() }],
         vec![Attribute { id: note::LOCKED, format: 0, value: vec![0] }],
@@ -89,10 +82,26 @@ pub fn format<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str) ->
         Attribute::ascii(note::FORMAT_VERSION, VERSION, 16),
     ];
     w.set_chip(0, &program)?;
+    name_on_chip(w, &v.index.name)?;
     for extra in extras {
         optional(w.set_chip(0, &extra))?;
     }
     Ok(v)
+}
+
+/// How much of a name fits on the chip, in bytes.
+pub const ON_CHIP: usize = 159;
+
+/// Writes a volume's name on the chip, as much of it as fits. That takes no winding, and nothing on the tape itself changes.
+/// Programs can do without it, so it's fine if the drive refuses.
+pub fn name_on_chip<T: Transport>(w: &mut Writer<'_, T>, name: &str) -> Result<()> {
+    let mut text = name.to_string();
+    while text.len() > ON_CHIP {
+        text.pop();
+    }
+    let mut text = text.into_bytes();
+    text.resize(ON_CHIP + 1, 0);
+    optional(w.set_chip(0, &[Attribute { id: note::NAME_ENCODING, format: 0, value: vec![0x81] }, Attribute { id: note::NAME, format: 2, value: text }]))
 }
 
 /// Lets the drive say no, but not go away.
@@ -296,6 +305,19 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
 
     pub fn volume(&self) -> &Volume {
         &self.volume
+    }
+
+    /// Gives the volume another name. The chip gets it now, and the list of files with the next save that has something else
+    /// to save, too.
+    pub fn rename(&mut self, name: &str) -> Result<()> {
+        if !name::fits_xml(name) || name.chars().count() > name::LONGEST {
+            return Err(Error::Refused("A tape's name can have up to 255 characters, and no control characters.".into()));
+        }
+        if self.volume.index.name != name {
+            name_on_chip(self.w, name)?;
+            self.volume.index.name = name.into();
+        }
+        Ok(())
     }
 
     /// Makes a folder, with those it's in. One that's already there is left as it is.

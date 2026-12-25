@@ -20,7 +20,7 @@ const tool = (key, name, title, text, body) => html`<section class="card tool" d
 
 function toolsPage() {
   if (cleanings == null && data.drive?.cleanings != null) cleanings = data.drive.cleanings;
-  return page([head('Tools', 'Recover old tapes, and check your drive and tapes'), driveTrouble() ? note('plain', driveTrouble()) : '', html`<div class="tools">${recoverTool()}${checkTool()}${testTool()}${cleanTool()}${spaceTool()}${compareTool()}${reportTool()}</div>`]);
+  return page([head('Tools', 'Recover old tapes, and check your drive and tapes'), driveTrouble() ? note('plain', driveTrouble()) : '', html`<div class="tools">${recoverTool()}${checkTool()}${testTool()}${cleanTool()}${renameTool()}${spaceTool()}${compareTool()}${reportTool()}</div>`]);
 }
 function recoverTool() {
   const trouble = tapeTrouble(), t = data.drive?.tape, known = t && data.tapes.find(x => x.serial === t.serial), others = data.tapes.filter(x => x.program && x !== known);
@@ -65,6 +65,12 @@ function cleanTool() {
   const d = data.drive, trouble = d?.model ? '' : driveTrouble(), done = cleanings != null && d?.cleanings > cleanings, busy = d?.state === 'cleaning';
   const now = (busy ? 'The drive is cleaning itself. It ejects the cartridge when it’s done, usually within 5 minutes.' : { no: 'The drive doesn’t need cleaning.', due: 'The drive is due for cleaning.', now: 'The drive needs cleaning now.' }[d?.cleaning] || 'The drive didn’t say whether it needs cleaning.');
   return tool('clean', 'clean', 'Clean the drive', 'Only clean the drive when it asks for it, because each cleaning wears the heads a little. You need an LTO cleaning cartridge.', html`${done && !busy ? note('good', 'The drive has been cleaned.') : ''}${trouble ? '' : html`<p>${now}</p>`}${busy ? html`<div class="bar busy" role="progressbar" aria-label="Cleaning"><i></i></div>` : ''}${trouble ? '' : html`<p class="soft">${d.cleanings ? `Cleaned ${count(d.cleanings, 'time')} so far${d.hours_since_cleaning == null ? '' : `, the last time ${d.hours_since_cleaning < 1 ? 'less than an hour' : count(d.hours_since_cleaning, 'hour')} of use ago`}.` : 'It has never been cleaned.'} ${busy ? '' : 'To start, eject the tape and put the cleaning cartridge in. The drive does the rest.'}</p>`}`);
+}
+/** The tape in the drive comes first, but it doesn't have to be there. */
+function renameTool() {
+  if (!data.tapes.length) return '';
+  const there = data.tapes.find(inDrive), t = data.tapes.find(t => t.serial === view.toolTape) || there || tapeList()[0] || data.tapes[0];
+  return tool('rename', 'tapes', 'Rename a tape', 'Give a tape another name at any time. Its files and backups stay as they are, and it doesn’t have to be in the drive.', html`<label for="toolname" class="soft">Tape</label><select id="toolname">${[...data.tapes].sort((a, b) => (b === there) - (a === there) || a.name.localeCompare(b.name, undefined, { numeric: true })).map(x => html`<option value="${x.serial}" ${x === t ? raw('selected') : ''}>${x.name}${x === there ? ' (in the drive)' : x.real ? '' : ' (practice)'}</option>`)}</select><div class="row last"><button data-rename="${t.serial}">Rename…</button></div>`);
 }
 function reportTool() {
   const trouble = driveTrouble();

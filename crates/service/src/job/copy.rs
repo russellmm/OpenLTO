@@ -131,7 +131,7 @@ pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answ
     }
     room(&wish, from.used.bytes, 0)?;
     library.at_hand(&from.serial)?;
-    let first = Now { kind: "copy".into(), name: from.name.clone(), tape_name: from.name.clone(), step: "getting-ready".into(), all: from.used, ..Now::default() };
+    let first = Now { kind: "copy".into(), name: from.name.clone(), tape_name: from.name.clone(), step: "getting-ready".into(), all: from.used, tapes: vec![from.serial.clone()], ..Now::default() };
     begin(alone, running, library, first, to.serial.clone(), move |library, watch| {
         // The history is about the tape that was written.
         watch.record.tape_name = to.name.clone();
@@ -165,6 +165,7 @@ fn copy(library: &Arc<Library>, watch: &mut Reporter, wish: &Wish, from: &KnownT
     let Some(mut drive) = get(library, watch, from, to, "read", Amount::default())? else { return stopped(None) };
     let mut volume = open_any(&mut drive).map_err(say)?;
     let mut t = Transfer::new(&volume);
+    t.rename = to.new_name();
     // Another computer or program may have added something. Then what somebody chose was for a tape that holds less.
     let grew = Amounts::from(t.all) != from.used;
     if grew {

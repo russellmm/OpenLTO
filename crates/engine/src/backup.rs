@@ -39,11 +39,13 @@ pub struct Job {
     pub accept_cut_off: bool,
     /// For files that another program is using. Without it, they're read as they are, if that's possible at all.
     pub frozen: Option<Arc<dyn Frozen>>,
+    /// The tape's new name, if somebody renamed it.
+    pub rename: Option<String>,
 }
 
 impl Default for Job {
     fn default() -> Self {
-        Job { name: "Backup".into(), buffer: 1 << 30, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None }
+        Job { name: "Backup".into(), buffer: 1 << 30, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
     }
 }
 
@@ -99,6 +101,9 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     if plan.base.as_ref().is_some_and(|b| b.volume == index.uuid && b.generation != index.generation) {
         let volume = session.volume().clone();
         return Ok(Outcome { folder: vec![], end: End::OtherContents, stored: Amount::default(), frozen: 0, problems: vec![], checked: None, volume });
+    }
+    if let Some(name) = &job.rename {
+        session.rename(name)?;
     }
     let kind = if plan.base.is_some() { "incremental" } else { "full" };
     let mut folder = vec![TOP.to_string(), job_name, String::new()];
