@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.0.16):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.0.17):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -23,8 +23,8 @@
 | Feature | State | Notes |
 |---|---|---|
 | Choose drives, folders, subfolders and single files in a tree, with a search box | Done | |
-| Leave out subfolders, folder names anywhere (`node_modules`), and file types | Done | |
-| Filter by file size and age; hidden and system files | Done | |
+| Leave out subfolders, folder names anywhere (`node_modules`), and file types | Done | Lightroom's folders count as one type each: `.lrdata` (previews) and `.lrcat-data` (edits) |
+| Filter by file size and age; hidden and system files | Done | System files are only those Windows marks as hidden and system. Lightroom marks its folders as system too, and they're backed up |
 | Show what's left out and why | Done | |
 | Estimate before starting: size, and how much tape it takes | Done | |
 | Incremental backups: only what's new or changed, and a tape fills up over time | Done | |

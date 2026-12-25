@@ -6,7 +6,7 @@ use openlto_drive::tape::Writer;
 use openlto_drive::Drive;
 use openlto_engine::backup::{End, Job, RESULT, TOP};
 use openlto_engine::history::{newest, Damaged, Folder, Kept};
-use openlto_engine::{choose::Amount, Base, Choice, Destination, Existing, History, Outcome, Plan, Problem, Progress, Watch};
+use openlto_engine::{choose::Amount, Base, Choice, Destination, Existing, History, Outcome, Plan, Problem, Progress, Watch, Why};
 use openlto_engine::uranium::open_any;
 use openlto_ltfs::{Dir, Entry, Error, State, Time, Volume};
 use openlto_scsi::virt::{Tape, VirtualDrive};
@@ -368,9 +368,20 @@ fn say_checked(c: &openlto_engine::backup::Checked) -> bool {
 fn describe(plan: &Plan) {
     println!("To back up: {}", amount(plan.total));
     if !plan.left_out.is_empty() {
+        const SHOWN: usize = 50;
+        let mut out: Vec<_> = plan.left_out.iter().collect();
+        out.sort_by_key(|(_, a)| std::cmp::Reverse((a.bytes, a.files)));
         println!("Left out:");
-        for (why, a) in &plan.left_out {
-            println!("  {why}: {}", amount(*a));
+        for (why, a) in out.iter().take(SHOWN) {
+            let mark = match why {
+                Why::Hidden(_) => " (hidden)",
+                Why::System(_) => " (system file)",
+                _ => "",
+            };
+            println!("  {why}{mark}: {}", amount(**a));
+        }
+        if out.len() > SHOWN {
+            println!("  ... and {} more", out.len() - SHOWN);
         }
     }
     show_problems(&plan.problems, "that can't be backed up");

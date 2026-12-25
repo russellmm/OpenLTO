@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 
 ![Choosing what to back up](docs/pictures/choose.png)
 
-- Choose drives, folders and single files. Leave out subfolders, folder names, file types, large files or old files.
+- Choose drives, folders and single files. Leave out subfolders, folder names, file types, large files or old files. You can always see what's left out, and why.
 - See how much it is, and about how much tape it takes, before you start.
 - Run a saved backup again, and only new and changed files are added. A tape fills up over time, and can hold several different backups.
 - Continue on another tape when one is full. OpenLTO keeps enough of each tape free for its list of files, so each one can still be read on its own.
@@ -30,6 +30,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 - Set a schedule, or have a backup start when you insert its tape.
 - See at a glance which backups need attention, and when the next one runs.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
+- Lightroom's previews and edits each count as one file type, so you can leave out the previews and keep the edits.
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.
 
 ![Your saved backups, ready to run again](docs/pictures/saved.png)

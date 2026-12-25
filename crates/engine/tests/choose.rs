@@ -87,6 +87,48 @@ fn rules_and_what_they_leave_out() {
     // The list of types to pick from shows those already left out.
     assert_eq!(p.types[".tmp"].files, 1);
     assert!(!p.types.contains_key(".js"));
+    // Checking this one wouldn't bring anything back, because another rule leaves it out.
+    assert!(!p.types.contains_key(".iso"));
+}
+
+#[test]
+fn a_lightroom_folder_is_one_type() {
+    let f = Folder::new("lightroom", &[("Trip.lrcat", 1), ("notes.log", 2), ("read me", 4), ("Trip.lrcat-data/000060.log", 10), ("Trip.lrcat-data/CURRENT", 20), ("Trip Previews.lrdata/F/FF/FFED-1_320", 100), ("Trip Previews.lrdata/previews.db", 200)]);
+    let with = |types: &[&str]| plan(&Choice { include: vec![f.at("")], types: types.iter().map(|t| t.to_string()).collect(), ..Choice::default() });
+    let types = |p: &Plan| p.types.iter().map(|(t, a)| (t.clone(), a.bytes)).collect::<Vec<_>>();
+    let all = [(".log", 2), (".lrcat", 1), (".lrcat-data", 30), (".lrdata", 300), ("No type", 4)].map(|(t, n)| (t.to_string(), n));
+    assert_eq!(types(&with(&[])), all);
+    // Leaving out logs takes nothing out of the folder with the edits.
+    let p = with(&[".log", "No type"]);
+    assert_eq!(f.chosen(&p), ["Trip Previews.lrdata/F/FF/FFED-1_320", "Trip Previews.lrdata/previews.db", "Trip.lrcat", "Trip.lrcat-data/000060.log", "Trip.lrcat-data/CURRENT"]);
+    assert_eq!(types(&p), all);
+    // And no empty folders are left of the previews.
+    let p = with(&[".lrdata"]);
+    assert_eq!((types(&p), p.left_out[&Why::Type(".lrdata".into())].bytes, p.total.files), (all.to_vec(), 300, 5));
+    assert!(!p.items.iter().any(|i| i.from.to_string_lossy().contains(".lrdata")));
+}
+
+/// Lightroom marks the folders next to its catalogs as system folders, and they hold a person's edits.
+#[cfg(windows)]
+#[test]
+fn only_what_windows_made_for_itself_counts_as_system_files() {
+    let f = Folder::new("system", &[
+        ("Trip.lrcat", 1), ("Trip.lrcat-data/1/mask", 10), ("Trip Previews.lrdata/a/b.lrprev", 100), ("Trip Previews.lrdata/desktop.ini", 1000),
+        ("$BIN/old.txt", 10_000), ("$BIN/more/old.txt", 10_000), ("secret/1.txt", 100_000),
+    ]);
+    let mark = |what: &[&str], path: &str| assert!(std::process::Command::new("attrib").args(what).arg(f.at(path)).status().unwrap().success());
+    mark(&["+s"], "Trip.lrcat-data");
+    mark(&["+s"], "Trip Previews.lrdata");
+    mark(&["+s", "+h"], "Trip Previews.lrdata/desktop.ini");
+    mark(&["+s", "+h"], "$BIN");
+    mark(&["+h"], "secret");
+    let out = |p: &Plan| p.left_out.iter().map(|(w, a)| (w.clone(), a.files, a.bytes)).collect::<Vec<_>>();
+    let p = plan(&Choice { include: vec![f.at("")], skip_system: true, ..Choice::default() });
+    assert_eq!(f.chosen(&p), ["Trip Previews.lrdata/a/b.lrprev", "Trip.lrcat", "Trip.lrcat-data/1/mask", "secret/1.txt"]);
+    assert_eq!(out(&p), [(Why::System("$BIN".into()), 2, 20_000), (Why::System("desktop.ini".into()), 1, 1000)]);
+    let p = plan(&Choice { include: vec![f.at("")], skip_system: true, skip_hidden: true, ..Choice::default() });
+    assert_eq!(out(&p), [(Why::Hidden("secret".into()), 1, 100_000), (Why::System("$BIN".into()), 2, 20_000), (Why::System("desktop.ini".into()), 1, 1000)]);
+    assert_eq!(plan(&Choice { include: vec![f.at("")], ..Choice::default() }).total.files, 7);
 }
 
 #[test]

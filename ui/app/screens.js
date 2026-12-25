@@ -182,7 +182,7 @@ const PAGES = {
   },
   backup() {
     if (!view.making && data.jobs.length) return savedPage();
-    const steps = ['What to back up', 'Which tape', 'Options'], total = sum?.total || { files: 0, bytes: 0 }, out = (sum?.left_out || []).reduce((a, o) => ({ files: a.files + o.amount.files, bytes: a.bytes + o.amount.bytes }), { files: 0, bytes: 0 });
+    const steps = ['What to back up', 'Which tape', 'Options'], total = sum?.total || { files: 0, bytes: 0 }, out = sum?.all_out || { files: 0, bytes: 0 };
     const tape = data.tapes.find(t => t.serial === plan.tape), last = since(), write = last ? last.write : total, room = (!tape || tape.real) && !counting && !delta?.busy ? last ? shrunk.new : shrunk.all : undefined, settled = tape && !counting && !delta?.busy && room !== null && write.files > 0, needs = room ? room.bytes : write.bytes, more = settled && needs > tape.free ? Math.max(2, Math.ceil((needs - tape.free) / tape.capacity) + 1) : 0, close = settled && !more && room?.most > tape.free, rules = plan.names.length + !!plan.larger + !!plan.since + !plan.hidden;
     const body = [
       () => html`<label for="name"><b>Name</b></label><input type="text" id="name" maxlength="80" value="${plan.name}" style="margin:6px 0 18px"><div class="parts" role="group" aria-label="What to back up">${[['folders', 'Folders and files'], ['types', `File types${plan.types.size ? ` (${plan.types.size} left out)` : ''}`], ['filters', `Filters${rules ? ` (${rules})` : ''}`]].map(([id, n]) => html`<button data-part="${id}" aria-pressed="${view.part === id}">${n}</button>`)}</div><div data-key="${view.part}">${{ folders: folderPart, types: typePart, filters: filterPart }[view.part]()}</div>`,

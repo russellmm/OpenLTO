@@ -34,8 +34,10 @@ pub enum Why {
     Type(String),
     TooLarge,
     TooOld,
-    Hidden,
-    System,
+    /// With its name, or with the name of the folder it's in if that's the hidden one.
+    Hidden(String),
+    /// The same for something Windows made for itself.
+    System(String),
     /// A link to something elsewhere. Following it could go round in circles or copy things twice.
     Link,
     /// Not on this disk. Reading it would download it first.
@@ -50,8 +52,7 @@ impl std::fmt::Display for Why {
             Why::Type(t) => write!(f, "{t} files"),
             Why::TooLarge => f.write_str("Files that are too large"),
             Why::TooOld => f.write_str("Files that haven't changed for too long"),
-            Why::Hidden => f.write_str("Hidden files"),
-            Why::System => f.write_str("System files"),
+            Why::Hidden(n) | Why::System(n) => f.write_str(n),
             Why::Link => f.write_str("Links to other places"),
             Why::OnlyInCloud => f.write_str("Files that are only in the cloud"),
         }
@@ -94,7 +95,7 @@ pub struct Plan {
     pub items: Vec<Item>,
     pub total: Amount,
     pub left_out: BTreeMap<Why, Amount>,
-    /// Every type among the chosen files, left out or not.
+    /// Every type among the files that only their type could leave out, or does.
     pub types: BTreeMap<String, Amount>,
     /// Things that couldn't even be looked at.
     pub problems: Vec<Problem>,
@@ -216,6 +217,18 @@ pub fn file_type(name: &str) -> String {
     }
 }
 
+/// The type of a folder that's one thing to the program it belongs to, such as Lightroom's previews. What's inside has
+/// names that say nothing, or types like `.log` that look unimportant, and is only of use together.
+pub fn whole_folder(name: &str) -> Option<&'static str> {
+    [".lrdata", ".lrcat-data"].into_iter().find(|t| name.len() > t.len() && name.is_char_boundary(name.len() - t.len()) && name[name.len() - t.len()..].eq_ignore_ascii_case(t))
+}
+
+/// The type of a file, whose place is given with its own name last.
+fn type_at(place: &[String]) -> String {
+    let Some((name, folders)) = place.split_last() else { return NO_TYPE.into() };
+    folders.iter().find_map(|f| whole_folder(f)).map_or_else(|| file_type(name), String::from)
+}
+
 struct Walk<'a> {
     include: Vec<PathBuf>,
     leave_out: Vec<PathBuf>,
@@ -323,7 +336,7 @@ impl Walk<'_> {
             place.push(n.into());
             // Something checked by itself inside a folder that's left out.
             let back = out.is_some() && self.chosen_itself(&from);
-            let why = if back { None } else { out.cloned() }.or_else(|| self.why_not(&from, n, &meta));
+            let why = if back { None } else { out.cloned() }.or_else(|| self.why_not(&from, &place, &meta));
             if back && why.is_none() {
                 self.above(&from, &place, "");
             }
@@ -345,7 +358,8 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn why_not(&self, path: &Path, name: &str, meta: &Metadata) -> Option<Why> {
+    fn why_not(&self, path: &Path, place: &[String], meta: &Metadata) -> Option<Why> {
+        let name = place.last().map_or("", |n| n);
         if let Some(p) = self.unchecked(path) {
             return Some(Why::Unchecked(paths::plain(&p)));
         }
@@ -359,26 +373,27 @@ impl Walk<'_> {
         let c = self.choice;
         let (hidden, system, cloud) = marks(name, meta);
         if c.skip_system && system {
-            return Some(Why::System);
+            return Some(Why::System(name.into()));
         }
         if c.skip_hidden && hidden {
-            return Some(Why::Hidden);
+            return Some(Why::Hidden(name.into()));
         }
         if meta.is_dir() {
-            return c.folder_names.iter().find(|p| fits(p, name)).map(|p| Why::FolderName(p.clone()));
+            let named = c.folder_names.iter().find(|p| fits(p, name)).map(|p| Why::FolderName(p.clone()));
+            return named.or_else(|| whole_folder(name).filter(|t| self.types.iter().any(|x| x == t)).map(|t| Why::Type(t.into())));
         }
         if cloud {
             return Some(Why::OnlyInCloud);
         }
-        let t = file_type(name);
-        if self.types.contains(&t) {
-            return Some(Why::Type(t));
-        }
         if c.larger_than.is_some_and(|n| meta.len() > n) {
             return Some(Why::TooLarge);
         }
-        let old = c.older_than.is_some_and(|limit| meta.modified().is_ok_and(|m| Time::from(m) < limit));
-        old.then_some(Why::TooOld)
+        if c.older_than.is_some_and(|limit| meta.modified().is_ok_and(|m| Time::from(m) < limit)) {
+            return Some(Why::TooOld);
+        }
+        // Last, so the list of types only has files that are backed up when their type is checked.
+        let t = type_at(place);
+        self.types.contains(&t).then_some(Why::Type(t))
     }
 
     fn file(&mut self, from: PathBuf, name: &str, to: Vec<String>, meta: &Metadata, why: Option<Why>) {
@@ -387,8 +402,8 @@ impl Walk<'_> {
             return;
         }
         let size = meta.len();
-        if !matches!(why, Some(Why::Unchecked(_) | Why::FolderName(_) | Why::Link)) {
-            self.plan.types.entry(file_type(name)).or_default().add(size);
+        if matches!(why, None | Some(Why::Type(_))) {
+            self.plan.types.entry(type_at(&to)).or_default().add(size);
         }
         if let Some(why) = why {
             self.plan.left_out.entry(why).or_default().add(size);
@@ -404,17 +419,31 @@ impl Walk<'_> {
     }
 }
 
+/// Whether Windows made this for itself, as it did the Recycle Bin. It marks those both hidden and system, and Explorer goes
+/// by both marks too. "System" alone says nothing: Lightroom marks the folders next to its catalogs that way, with a
+/// person's edits in them, and Windows any folder that got an icon of its own.
+#[cfg(windows)]
+pub fn made_by_windows(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const HIDDEN_AND_SYSTEM: u32 = 0x2 | 0x4;
+    meta.file_attributes() & HIDDEN_AND_SYSTEM == HIDDEN_AND_SYSTEM
+}
+
+#[cfg(not(windows))]
+pub fn made_by_windows(_: &Metadata) -> bool {
+    false
+}
+
 /// Hidden, system, and only in the cloud.
 #[cfg(windows)]
 fn marks(_: &str, meta: &Metadata) -> (bool, bool, bool) {
     use std::os::windows::fs::MetadataExt as _;
     const HIDDEN: u32 = 0x2;
-    const SYSTEM: u32 = 0x4;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
     let a = meta.file_attributes();
-    (a & HIDDEN != 0, a & SYSTEM != 0, a & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0)
+    (a & HIDDEN != 0, made_by_windows(meta), a & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0)
 }
 
 #[cfg(not(windows))]
@@ -433,6 +462,9 @@ mod tests {
         }
         for (n, t) in [("A.JPG", ".jpg"), (".gitignore", "No type"), ("x.", "No type"), ("Mr. Smith", "No type"), ("a.tar.gz", ".gz")] {
             assert_eq!(file_type(n), t);
+        }
+        for (n, t) in [("Trip Previews.lrdata", Some(".lrdata")), ("Trip.LRCAT-DATA", Some(".lrcat-data")), (".lrdata", None), ("Trip.lrcat", None), ("ü", None), ("日本語日本語", None)] {
+            assert_eq!(whole_folder(n), t, "{n}");
         }
     }
 }

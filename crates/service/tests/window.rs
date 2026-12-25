@@ -106,6 +106,25 @@ impl Bench {
     }
 }
 
+/// Before 1.0.17, folders that are only marked "system" were left out. Running such a backup again has to add them, although
+/// nothing in them has changed since. Here the folder is hidden too at first, so it's left out the same way.
+#[cfg(windows)]
+#[test]
+fn a_folder_that_was_left_out_is_added_by_the_next_backup() {
+    let b = Bench::new("later");
+    let mark = |what: &[&str]| assert!(std::process::Command::new("attrib").args(what).arg(b.at("in/sub").replace('/', "\\")).status().unwrap().success());
+    let (tape, wanted) = (b.tape("First"), json!({ "include": [b.at("in")], "skip_system": true }));
+    mark(&["+s", "+h"]);
+    let first = b.backup(&tape, wanted.clone())["done"]["files"].as_u64().unwrap();
+    assert_eq!(b.ask("search", json!({ "text": "c.tmp" }))["count"], 0);
+    mark(&["-s", "-h"]);
+    mark(&["+s"]);
+    let all = b.scan(wanted.clone())["total"]["files"].as_u64().unwrap();
+    assert!(all > first);
+    assert_eq!(b.backup(&tape, wanted)["done"]["files"].as_u64(), Some(all - first));
+    mark(&["-s"]);
+}
+
 #[test]
 fn from_choosing_folders_to_getting_files_back() {
     let b = Bench::new("all");
@@ -114,10 +133,22 @@ fn from_choosing_folders_to_getting_files_back() {
     let f = b.ask("folder", json!({ "path": b.at("in") }));
     let names: Vec<_> = f["entries"].as_array().unwrap().iter().map(|e| (e["name"].as_str().unwrap(), e["file"].as_bool().unwrap())).collect();
     assert_eq!(names, [("sub", false), ("a.txt", true)]);
+    #[cfg(windows)]
+    {
+        // Lightroom marks its folders this way. They're a person's own, and on the list like any other.
+        let mark = |what: &[&str]| assert!(std::process::Command::new("attrib").args(what).arg(b.at("in/sub").replace('/', "\\")).status().unwrap().success());
+        let there = || b.ask("folder", json!({ "path": b.at("in") }))["entries"].as_array().unwrap().iter().any(|e| e["name"] == "sub");
+        mark(&["+s"]);
+        assert!(there());
+        mark(&["+s", "+h"]);
+        assert!(!there());
+        mark(&["-s", "-h"]);
+    }
 
     let wanted = json!({ "include": [b.at("in")], "types": [".tmp"], "skip_system": true });
     let s = b.scan(wanted.clone());
     assert_eq!((s["total"]["files"].as_u64(), s["left_out"][0]["why"].as_str()), (Some(2), Some("File type")));
+    assert_eq!((s["all_out"]["files"].as_u64(), s["more_out"].as_u64()), (Some(1), Some(0)));
     let sizes = b.ask("sizes", json!({ "paths": [b.at("in"), b.at("in/sub").replace('/', std::path::MAIN_SEPARATOR_STR), "elsewhere"] }));
     assert_eq!(sizes.as_object().unwrap().values().map(|v| v["bytes"].as_u64().unwrap()).collect::<Vec<_>>().iter().sum::<u64>(), 3 + 2);
     assert_eq!(b.ask("find", json!({ "text": "A.T" }))["count"], 1);

@@ -66,10 +66,15 @@ impl Scan {
             Err(e) => return json!({ "id": newest, "busy": false, "error": e }),
         };
         let amount = |a: &Amount| json!({ "files": a.files, "bytes": a.bytes });
-        let left_out: Vec<Value> = plan.left_out.iter().map(|(why, a)| json!({ "what": why.to_string(), "why": reason(why), "amount": amount(a) })).collect();
+        // Hidden files can have thousands of names.
+        const MOST: usize = 200;
+        let mut out: Vec<_> = plan.left_out.iter().collect();
+        out.sort_by_key(|(_, a)| std::cmp::Reverse((a.bytes, a.files)));
+        let all_out = out.iter().fold(Amount::default(), |s, (_, a)| Amount { files: s.files + a.files, bytes: s.bytes + a.bytes });
+        let left_out: Vec<Value> = out.iter().take(MOST).map(|(why, a)| json!({ "what": why.to_string(), "why": reason(why), "amount": amount(a) })).collect();
         let types: Vec<Value> = plan.types.iter().map(|(t, a)| json!({ "type": t, "amount": amount(a) })).collect();
         json!({
-            "id": newest, "busy": false, "total": amount(&plan.total), "left_out": left_out, "types": types,
+            "id": newest, "busy": false, "total": amount(&plan.total), "left_out": left_out, "all_out": amount(&all_out), "more_out": out.len().saturating_sub(MOST), "types": types,
             "problems": plan.problems.iter().take(200).map(|p| json!({ "path": p.path, "what": say(&p.what) })).collect::<Vec<_>>(),
             "problem_count": plan.problems.len(),
         })
@@ -134,7 +139,8 @@ fn reason(why: &Why) -> &'static str {
         Why::Type(_) => "File type",
         Why::TooLarge => "File size",
         Why::TooOld => "Date",
-        Why::Hidden | Why::System => "Filter",
+        Why::Hidden(_) => "Hidden",
+        Why::System(_) => "System file",
         Why::Link => "Not followed",
         Why::OnlyInCloud => "Not on this computer",
     }

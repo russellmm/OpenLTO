@@ -1,7 +1,7 @@
 //! The folders on this computer, for choosing what to back up.
 
 use crate::{say, Answer};
-use openlto_engine::paths;
+use openlto_engine::{choose::made_by_windows, paths};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -16,10 +16,10 @@ pub fn list(path: Option<&str>, practice: &Path) -> Answer {
         let Ok(e) = e else { continue };
         let Ok(meta) = e.metadata() else { continue };
         let name = e.file_name();
-        // Names that aren't text, links and the system's own things are never backed up, or not from here.
+        // Names that aren't text, links and what Windows made for itself are never backed up, or not from here.
         let Some(name) = name.to_str() else { continue };
         let whole = paths::plain(&e.path());
-        if meta.is_symlink() || system(&meta) || whole == practice {
+        if meta.is_symlink() || made_by_windows(&meta) || whole == practice {
             continue;
         }
         entries.push((!meta.is_dir(), name.into(), whole.display().to_string(), if meta.is_dir() { 0 } else { meta.len() }));
@@ -33,12 +33,6 @@ pub fn list(path: Option<&str>, practice: &Path) -> Answer {
 
 fn start(name: String, path: String, home: bool) -> Value {
     json!({ "name": name, "path": path, "file": false, "size": 0, "start": if home { "home" } else { "drive" } })
-}
-
-#[cfg(windows)]
-fn system(meta: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    meta.file_attributes() & 0x4 != 0
 }
 
 #[cfg(windows)]
@@ -76,11 +70,6 @@ fn starts() -> Vec<Value> {
         all.push(start(name, format!("{letter}:\\"), false));
     }
     all
-}
-
-#[cfg(unix)]
-fn system(_: &std::fs::Metadata) -> bool {
-    false
 }
 
 #[cfg(unix)]

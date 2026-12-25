@@ -7,7 +7,7 @@ use crate::previews::Wanted;
 use crate::library::{names, Library};
 use crate::{lock, say, Answer};
 use openlto_engine::backup::{ORIGIN, TOP};
-use openlto_engine::choose::file_type;
+use openlto_engine::choose::{file_type, whole_folder};
 use openlto_engine::history::{based_on, newest, Kept};
 use openlto_engine::History;
 use openlto_ltfs::{Dir, Entry, Index, Time};
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 /// A database with another number is made again. Any change to the tables changes it by itself. Raise the first number
 /// when something else about what's in them changes.
 const VERSION: i64 = {
-    let (text, mut n, mut i) = (TABLES.as_bytes(), 1u32, 0);
+    let (text, mut n, mut i) = (TABLES.as_bytes(), 2u32, 0);
     while i < text.len() {
         n = (n ^ text[i] as u32).wrapping_mul(16_777_619);
         i += 1;
@@ -862,6 +862,7 @@ impl Writer<'_> {
 
     /// Adds the files in a folder of a backup. `at` is its path in there.
     fn fill(&self, (id, path): (i64, String), dir: &Dir, run: i64, at: &str) -> Done {
+        let whole = path.split(['/', '\\']).find_map(whole_folder);
         for (name, e) in &dir.entries {
             let place = if at.is_empty() { name.clone() } else { format!("{at}/{name}") };
             match e {
@@ -870,7 +871,7 @@ impl Writer<'_> {
                     let file = match known {
                         Some(file) => file,
                         None => {
-                            self.t.prepare_cached("INSERT INTO files(folder, name, key, type) VALUES(?, ?, ?, ?)")?.execute(params![id, name, name.to_lowercase(), file_type(name)])?;
+                            self.t.prepare_cached("INSERT INTO files(folder, name, key, type) VALUES(?, ?, ?, ?)")?.execute(params![id, name, name.to_lowercase(), whole.map_or_else(|| file_type(name), String::from)])?;
                             self.t.last_insert_rowid()
                         }
                     };
