@@ -128,6 +128,9 @@ pub struct Catalog {
 
 type Done<T = ()> = rusqlite::Result<T>;
 
+/// A database with fewer pages than this, 4 MB, is small enough.
+const WORTH_IT: i64 = 1000;
+
 impl Catalog {
     pub fn new(folder: &Path) -> Catalog {
         Catalog { path: folder.join("catalog.db"), picks: Mutex::default(), busy: AtomicBool::new(false), trouble: Mutex::default() }
@@ -239,6 +242,8 @@ impl Catalog {
         t.execute("INSERT OR REPLACE INTO facts VALUES('damaged', ?)", [signs(&damaged)])?;
         add_up(&t)?;
         t.commit()?;
+        // It works without that, too. Somebody may be reading right now.
+        let _ = tighten(&db);
         // What's gone from the tapes can't be picked anymore.
         let mut picks = lock(&self.picks);
         if !picks.files.is_empty() {
@@ -955,6 +960,23 @@ fn fingerprint(dir: &Dir, name: &str) -> i64 {
     h.finish() as i64
 }
 
+/// Writes the database again without the gaps, if that's worth it: when a quarter of it is empty, or it has doubled since the
+/// last time. New files leave gaps as well, because they go in between others. That way, all of this together writes about as
+/// much as the database is large.
+fn tighten(db: &Connection) -> Done<bool> {
+    let pages = |what: &str| db.query_row(&format!("PRAGMA {what}"), [], |r| r.get::<_, i64>(0));
+    let (all, empty) = (pages("page_count")?, pages("freelist_count")?);
+    let before: i64 = db.query_row("SELECT value FROM facts WHERE name = 'tight'", [], |r| r.get::<_, String>(0)).optional()?.and_then(|n| n.parse().ok()).unwrap_or(0);
+    if all < WORTH_IT || empty * 4 < all && all < before * 2 {
+        return Ok(false);
+    }
+    db.execute_batch("VACUUM;")?;
+    db.execute("INSERT OR REPLACE INTO facts VALUES('tight', ?)", [pages("page_count")?.to_string()])?;
+    // The file only gets smaller now.
+    db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(true)
+}
+
 /// Works out what's shown about each file and folder from the copies.
 fn add_up(t: &Transaction<'_>) -> Done {
     t.execute_batch(
@@ -1022,6 +1044,34 @@ fn facts(db: &Connection) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_database_gets_smaller_again() {
+        let dir = std::env::temp_dir().join(format!("openlto-tight-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = Catalog::new(&dir);
+        let db = c.open().unwrap();
+        let size = || std::fs::metadata(dir.join("catalog.db")).unwrap().len();
+        let add = |from: i64, to: i64| db.execute("WITH RECURSIVE n(i) AS (SELECT ?1 UNION ALL SELECT i + 1 FROM n WHERE i < ?2) INSERT INTO files(folder, name, key, type) SELECT i * 7919 % 1000, 'file number ' || i, 'file number ' || i, '.jpg' FROM n", params![from, to - 1]).unwrap();
+        add(0, 5_000);
+        assert!(!tighten(&db).unwrap(), "that's small enough");
+        add(5_000, 60_000);
+        assert!(tighten(&db).unwrap());
+        let full = size();
+        assert!(full > 4_000_000 && !tighten(&db).unwrap(), "{full}");
+        // A few more or less aren't worth it.
+        add(60_000, 70_000);
+        db.execute("DELETE FROM files WHERE id % 10 = 0", []).unwrap();
+        assert!(!tighten(&db).unwrap());
+        // An erased tape is.
+        db.execute("DELETE FROM files WHERE id > 25000", []).unwrap();
+        assert!(tighten(&db).unwrap());
+        assert!(size() < full / 2, "{} of {full}", size());
+        assert_eq!(db.query_row("SELECT count(*), max(id) FROM files", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (22_500, 24_999));
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn main_folders() {

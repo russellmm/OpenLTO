@@ -20,7 +20,8 @@ const PLACE: &str = "location.json";
 /// Marks a folder with OpenLTO's data, and says how it's written.
 const MARK: &str = "openlto-data.json";
 /// Raise this when an older OpenLTO would damage what a newer one wrote.
-const FORMAT: u32 = 1;
+/// 2 since 1.0.14: the lists of files are compressed, and an older one would take them for lost and write its own.
+const FORMAT: u32 = 2;
 /// Locked while an OpenLTO uses the data. The system lets go of it whatever happens to the program.
 const LOCK: &str = "in-use.lock";
 /// Who that is, for telling others.

@@ -190,14 +190,14 @@ pub enum For {
 
 /// Replaces a file in one go. The new one is really on the disk before it takes the place of the old one, so that whatever
 /// happens, even if the power fails, there's always one or the other.
-pub fn replace(path: &Path, text: &str, who: For) -> std::io::Result<()> {
+pub fn replace(path: &Path, data: impl AsRef<[u8]>, who: For) -> std::io::Result<()> {
     let new = path.with_extension("new");
     // One that was left behind may be readable for others.
     match std::fs::remove_file(&new) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
-    write(&new, text, who)?;
+    write(&new, data, who)?;
     std::fs::rename(&new, path)?;
     #[cfg(unix)]
     if let Some(folder) = path.parent() {
@@ -208,7 +208,7 @@ pub fn replace(path: &Path, text: &str, who: For) -> std::io::Result<()> {
 }
 
 /// Writes a file, and waits until it's on the disk.
-pub fn write(path: &Path, text: &str, who: For) -> std::io::Result<()> {
+pub fn write(path: &Path, data: impl AsRef<[u8]>, who: For) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut o = std::fs::File::options();
     o.write(true).create(true).truncate(true);
@@ -220,7 +220,7 @@ pub fn write(path: &Path, text: &str, who: For) -> std::io::Result<()> {
     let mut f = o.open(path)?;
     // It may have been there before.
     only_owner(path, who == For::Owner);
-    f.write_all(text.as_bytes())?;
+    f.write_all(data.as_ref())?;
     f.sync_all()
 }
 

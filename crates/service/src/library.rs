@@ -22,7 +22,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -301,6 +301,22 @@ fn file_name(serial: &str) -> String {
     if openlto_engine::paths::windows_name(&name) != name { format!("%{name}") } else { name }
 }
 
+/// Lists of files are long and full of repetition. This much effort makes them about a tenth of the size.
+const EFFORT: u32 = 6;
+
+fn pack(text: &str) -> io::Result<Vec<u8>> {
+    let mut z = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 8), flate2::Compression::new(EFFORT));
+    z.write_all(text.as_bytes())?;
+    z.finish()
+}
+
+/// Fails if anything about it is damaged: the format has a checksum of its own.
+fn unpack(packed: &[u8]) -> io::Result<String> {
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(packed).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 fn store(path: &Path, text: &str) -> io::Result<()> {
     disk::replace(path, text, disk::For::Anybody)
 }
@@ -345,6 +361,7 @@ impl Library {
             damaged: Mutex::new(load(folder.join("damaged.json"))?),
             whole: Mutex::default(),
         };
+        l.pack_old_books();
         l.after_a_crash();
         let own = l.own.clone();
         std::thread::spawn(move || {
@@ -423,7 +440,49 @@ impl Library {
     }
 
     fn book_file(&self, serial: &str) -> PathBuf {
-        self.folder.join("books").join(format!("{}.xml", file_name(serial)))
+        self.folder.join("books").join(format!("{}.xml.gz", file_name(serial)))
+    }
+
+    /// Before 1.0.14, they weren't compressed.
+    fn old_book_file(&self, serial: &str) -> PathBuf {
+        self.book_file(serial).with_extension("")
+    }
+
+    fn read_book(&self, serial: &str) -> Option<Index> {
+        let text = match fs::read(self.book_file(serial)) {
+            Ok(packed) => unpack(&packed),
+            // It couldn't be compressed yet.
+            Err(_) => fs::read_to_string(self.old_book_file(serial)),
+        };
+        Index::parse(&text.ok()?).ok()
+    }
+
+    fn write_book(&self, serial: &str, text: &str) -> io::Result<()> {
+        disk::replace(&self.book_file(serial), pack(text)?, disk::For::Anybody)?;
+        let _ = fs::remove_file(self.old_book_file(serial));
+        Ok(())
+    }
+
+    /// Compresses the lists of files from before 1.0.14. One that can't be, such as on a full disk, stays for the next time.
+    fn pack_old_books(&self) {
+        for t in lock(&self.tapes).iter() {
+            let (old, new) = (self.old_book_file(&t.serial), self.book_file(&t.serial));
+            let changed = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
+            let Some(when) = changed(&old) else { continue };
+            let packed = || -> io::Result<bool> {
+                if changed(&new).is_some_and(|n| n >= when) {
+                    return Ok(true);
+                }
+                let text = fs::read_to_string(&old)?;
+                disk::replace(&new, pack(&text)?, disk::For::Anybody)?;
+                // Only once it's certain that the new one has everything.
+                Ok(unpack(&fs::read(&new)?)? == text)
+            };
+            match packed() {
+                Ok(true) => drop(fs::remove_file(&old)),
+                _ => drop(fs::remove_file(&new)),
+            }
+        }
     }
 
     pub fn practice_folder(&self) -> PathBuf {
@@ -746,6 +805,7 @@ impl Library {
         lock(&self.books).remove(serial);
         *lock(&self.whole) = None;
         let _ = fs::remove_file(self.book_file(serial));
+        let _ = fs::remove_file(self.old_book_file(serial));
         if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
             (t.used, t.free, t.written, t.cut_off, t.made) = (Amounts::default(), 0, None, false, now());
         }
@@ -771,7 +831,7 @@ impl Library {
         // Before the file, so that whoever sees the new file also gets the new list.
         lock(&self.books).insert(serial.into(), Arc::new(volume.index.clone()));
         *lock(&self.whole) = None;
-        store(&self.book_file(serial), &text).map_err(say)?;
+        self.write_book(serial, &text).map_err(say)?;
         {
             let mut all = lock(&self.tapes);
             if let Some(t) = all.iter_mut().find(|t| t.serial == serial) {
@@ -809,8 +869,7 @@ impl Library {
             return Ok(b.clone());
         }
         let known = self.tape(serial)?;
-        let kept = fs::read_to_string(self.book_file(&known.serial)).ok().and_then(|s| Index::parse(&s).ok());
-        let book = match kept {
+        let book = match self.read_book(&known.serial) {
             Some(b) => b,
             None => {
                 let mut drive = self.insert(serial)?;
@@ -832,7 +891,7 @@ impl Library {
     /// Each tape's serial number, when its kept list of files last changed, and whether it's a real tape.
     pub fn stamps(&self) -> Vec<(String, String, bool)> {
         let stamp = |serial: &str| {
-            let m = fs::metadata(self.book_file(serial)).ok()?;
+            let m = fs::metadata(self.book_file(serial)).or_else(|_| fs::metadata(self.old_book_file(serial))).ok()?;
             let t = Time::from(m.modified().ok()?);
             Some(format!("{} {}.{:09}", m.len(), t.seconds, t.nanos))
         };
@@ -844,8 +903,7 @@ impl Library {
         if let Some(b) = lock(&self.books).get(serial) {
             return Some(b.clone());
         }
-        let text = fs::read_to_string(self.book_file(serial)).ok()?;
-        let book = Arc::new(Index::parse(&text).ok()?);
+        let book = Arc::new(self.read_book(serial)?);
         // A backup may have put a newer one there in the meantime.
         Some(lock(&self.books).entry(serial.into()).or_insert(book).clone())
     }

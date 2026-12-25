@@ -15,6 +15,7 @@ openlto-engine.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
+flate2 = "1"
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 sha2 = "0.11"

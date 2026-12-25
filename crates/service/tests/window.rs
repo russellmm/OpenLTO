@@ -154,7 +154,7 @@ fn what_is_remembered_survives_a_restart() {
     b.ask("set", json!({ "theme": "dark", "check": false, "real_speed": false }));
     let before = b.ask("everything", json!({}));
     // As if the lists were lost: they're read back from the tape.
-    fs::remove_file(b.dir.join(format!("data/books/{tape}.xml"))).unwrap();
+    fs::remove_file(b.dir.join(format!("data/books/{tape}.xml.gz"))).unwrap();
     let again = service(&b.dir);
     assert_eq!(again.call("everything", json!({})).unwrap(), before);
     assert_eq!(again.call("search", json!({ "text": "a.txt" })).unwrap()["count"], 1);
@@ -735,6 +735,49 @@ fn two_copies_on_real_tapes() {
 }
 
 #[test]
+fn lists_from_before_they_were_compressed() {
+    use std::io::Read as _;
+    let b = Bench::new("compressed");
+    let tape = b.tape("T");
+    (0..500).for_each(|i| fs::write(b.dir.join(format!("in/{i:03}.txt")), "x").unwrap());
+    b.backup(&tape, json!({ "include": [b.at("in")] }));
+    let before = b.files(json!({ "text": "a" }));
+    let (new, old) = (b.dir.join(format!("data/books/{tape}.xml.gz")), b.dir.join(format!("data/books/{tape}.xml")));
+    let text = |at: &Path| {
+        let mut s = String::new();
+        flate2::read::GzDecoder::new(&fs::read(at).unwrap()[..]).read_to_string(&mut s).unwrap();
+        s
+    };
+    let list = text(&new);
+    assert!(!old.exists() && list.starts_with("<?xml") && fs::metadata(&new).unwrap().len() * 6 < list.len() as u64, "{} of {}", fs::metadata(&new).unwrap().len(), list.len());
+    let wait = || std::thread::sleep(Duration::from_millis(30));
+    let written = fs::read(&new).unwrap();
+    // The new one isn't there yet, was cut off by a crash, or is from before the old one. Or it's done, and only the old one
+    // wasn't removed yet.
+    for case in 0..4 {
+        if case < 3 {
+            match case {
+                0 => fs::remove_file(&new).unwrap(),
+                1 => fs::write(&new, &written[..written.len() / 2]).unwrap(),
+                _ => fs::write(&new, &written).unwrap(),
+            }
+            wait();
+            fs::write(&old, &list).unwrap();
+        } else {
+            fs::write(&old, "from before").unwrap();
+            wait();
+            fs::write(&new, &written).unwrap();
+        }
+        let again = Bench { dir: b.dir.clone(), service: service(&b.dir) };
+        assert!(!old.exists() && text(&new) == list, "{case}");
+        let now = again.files(json!({ "text": "a" }));
+        assert_eq!((&now["all"], &now["count"], &now["unread"]), (&before["all"], &before["count"], &json!([])), "{case}");
+        assert_eq!(again.ask("backups", json!({})).as_array().unwrap().len(), 1);
+        std::mem::forget(again);
+    }
+}
+
+#[test]
 fn a_lost_damaged_or_older_database_is_made_again() {
     let b = Bench::new("database");
     let tape = b.tape("T");
@@ -764,7 +807,7 @@ fn a_tape_without_its_list_of_files_is_named() {
     let b = Bench::new("unread");
     let (good, lost) = (b.tape("Good"), b.tape("Lost"));
     b.backup(&good, json!({ "include": [b.at("in")] }));
-    fs::write(b.dir.join(format!("data/books/{lost}.xml")), "nonsense").unwrap();
+    fs::write(b.dir.join(format!("data/books/{lost}.xml.gz")), "nonsense").unwrap();
     let again = Bench { dir: b.dir.clone(), service: service(&b.dir) };
     let f = again.files(json!({}));
     assert_eq!((&f["unread"], &f["all"]["files"]), (&json!(["Lost"]), &json!(3)));
@@ -1424,7 +1467,7 @@ fn removing_tapes() {
     assert_eq!(on(&b, "a.txt"), 1);
     b.ask("remove_tape", json!({ "tape": first, "typed": "First" }));
     assert_eq!((on(&b, "a.txt"), b.ask("everything", json!({}))["tapes"].as_array().unwrap().len()), (0, 0));
-    assert!(!b.dir.join("data/tapes").join(&first).exists() && !b.dir.join("data/books").join(format!("{first}.xml")).exists());
+    assert!(!b.dir.join("data/tapes").join(&first).exists() && !b.dir.join("data/books").join(format!("{first}.xml.gz")).exists());
     // A saved backup still names the first one, so a new tape doesn't get its number.
     assert_ne!(b.tape("Third"), first);
 
