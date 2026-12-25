@@ -219,8 +219,8 @@ impl Real {
         }
         let _nobody_else = lock(&self.asking);
         let now = match self.door.open() {
-            Ok(None) => json!({ "state": "none" }),
-            Err(e @ (Error::InUse | Error::Winding)) => json!({ "state": "busy", "winding": matches!(e, Error::Winding) }),
+            Ok(None) => json!({ "state": "none", "card": self.door.card(false) }),
+            Err(e @ (Error::InUse | Error::Winding)) => json!({ "state": "busy", "winding": matches!(e, Error::Winding), "card": self.door.card(true) }),
             Err(Error::NoRights) => json!({ "state": "rights" }),
             Err(e) => json!({ "state": "trouble", "text": say(e) }),
             Ok(Some(l)) => match status(&mut Drive::new(l)) {

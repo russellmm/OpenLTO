@@ -143,7 +143,7 @@ fn list() -> Result<Shown> {
 fn card() -> Result<Shown> {
     let cards = openlto_bridge::cards(false)?;
     if cards.is_empty() {
-        return Ok(Err("No LSI SAS2 card with a tape drive found. Those are the only cards OpenLTO can read the temperature of.".into()));
+        return Ok(Err("No LSI SAS2 card found. Those are the only cards OpenLTO can read the temperature of.".into()));
     }
     let show = |v: Option<i32>| v.map_or("no sensor".into(), |v| format!("{v} °C"));
     Ok(Ok(cards.iter().map(|(name, t)| format!("{name}: SAS chip {}, card {}\n", show(t.chip), show(t.board))).collect()))

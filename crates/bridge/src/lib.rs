@@ -98,7 +98,8 @@ pub fn allowed() -> Result<Option<Vec<String>>> {
     Ok(None)
 }
 
-/// How warm the SAS cards are that a tape drive is connected to. Only on Windows, and only LSI's SAS2 cards.
+/// How warm the SAS cards are: the ones with a tape drive, or all of them if none has one. Only on Windows, and only LSI's
+/// SAS2 cards.
 /// `in_use` says that this program is using the drive right now, so it won't answer.
 #[cfg(windows)]
 pub fn cards(in_use: bool) -> Result<openlto_scsi::Cards> {

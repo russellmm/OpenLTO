@@ -5,6 +5,7 @@ use crate::{status, text, Completion, Data, Error, Found, Result, Sense, Transpo
 use std::ffi::c_void;
 use std::mem::{offset_of, size_of};
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Storage::FileSystem::*;
@@ -154,8 +155,31 @@ fn driver_of(port: u8) -> String {
     String::from_utf16_lossy(&name).trim_end_matches('\0').to_string()
 }
 
-/// Asks the LSI SAS2 cards that have a tape drive for their temperature. Only LSI's SAS2 driver understands the question,
-/// so any other adapter is left alone.
+/// Adapters that lost their drive in the middle of working with a tape. Their card may be stuck.
+static LOST: Mutex<Vec<u8>> = Mutex::new(vec![]);
+
+fn lost() -> std::sync::MutexGuard<'static, Vec<u8>> {
+    LOST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a command works with the tape, so a drive that's gone by then wasn't just turned off between two questions.
+fn works_with_tape(opcode: u8) -> bool {
+    use crate::opcode::*;
+    matches!(opcode, REWIND | FORMAT_MEDIUM | READ_6 | WRITE_6 | WRITE_FILEMARKS_6 | SPACE_6 | SPACE_16 | ERASE | LOAD_UNLOAD | LOCATE_10 | LOCATE_16)
+}
+
+/// The cards to ask, with their drive: those that have one, or else all of them, except for any that may be stuck.
+fn to_ask<'a>(cards: &[u8], drives: &'a [Found], lost: &[u8]) -> Vec<(u8, Option<&'a Found>)> {
+    let on = |port: u8| drives.iter().find(|d| parse(&d.path).is_some_and(|a| a[0] == port));
+    let (with, without): (Vec<_>, Vec<_>) = cards.iter().map(|p| (*p, on(*p))).partition(|(_, d)| d.is_some());
+    if with.is_empty() { without.into_iter().filter(|(p, _)| !lost.contains(p)).collect() } else { with }
+}
+
+/// Asks the LSI SAS2 cards for their temperature: the ones that have a tape drive, or all of them if none does. Only LSI's
+/// SAS2 driver understands the question, so any other adapter is left alone.
+///
+/// A card that lost its drive in the middle of a job isn't asked until the drive is back. On 2026-12-23, such a card never
+/// answered. A drive that was turned off, or was never there, is no reason to worry.
 ///
 /// `drive_first` checks that the drive answers before the card is asked. A card that can't manage that may be stuck, and
 /// then it's better left alone. It has to be false while somebody uses the drive: a drive does one thing at a time, so the
@@ -167,12 +191,16 @@ pub fn card_temperatures(drive_first: bool) -> Result<crate::Cards> {
 
 fn ask_cards(drive_first: bool) -> Result<crate::Cards> {
     let drives = discover()?;
-    let with_drive = |port: &u8| drives.iter().find(|d| parse(&d.path).is_some_and(|a| a[0] == *port));
-    let ours = ports().into_iter().filter(|p| driver_of(*p).to_ascii_lowercase().starts_with("lsi_sas2"));
-    ours.filter_map(|port| with_drive(&port).map(|d| (port, d))).map(|(port, drive)| {
-        if drive_first {
+    let ours: Vec<u8> = ports().into_iter().filter(|p| driver_of(*p).to_ascii_lowercase().starts_with("lsi_sas2")).collect();
+    let cards = to_ask(&ours, &drives, &lost());
+    if cards.is_empty() && !ours.is_empty() {
+        return Err(Error::Unsupported("The SAS card lost its tape drive in the middle of a job, so OpenLTO leaves it alone until the drive is back".into()));
+    }
+    cards.into_iter().map(|(port, drive)| {
+        if let (true, Some(drive)) = (drive_first, drive) {
             let mut who = [0u8; 36];
             AdapterDevice::open(&drive.path)?.execute(&[crate::opcode::INQUIRY, 0, 0, 0, 36, 0], Data::In(&mut who), Duration::from_secs(5))?;
+            lost().retain(|p| *p != port);
         }
         let adapter = open_adapter(port, GENERIC_READ | GENERIC_WRITE).map_err(|e| if is_denied(&e) { Error::NoRights } else { e })?;
         Ok((format!("Scsi{port}"), crate::card::read(&mut CardLink(adapter))?))
@@ -213,6 +241,7 @@ impl crate::card::Messenger for CardLink {
 /// A drive reached through its adapter.
 pub struct AdapterDevice {
     adapter: Handle,
+    port: u8,
     bus: u8,
     target: u8,
     unit: u8,
@@ -243,7 +272,7 @@ impl AdapterDevice {
             DeviceIoControl(adapter.0, IOCTL_SCSI_GET_CAPABILITIES, null(), 0, (&raw mut caps).cast(), size, &mut got, null_mut())
         };
         let max_transfer = if ok != 0 { most(caps.MaximumTransferLength, caps.MaximumPhysicalPages) } else { None };
-        Ok(AdapterDevice { adapter, bus, target, unit, max_transfer, bounce: Aligned::default() })
+        Ok(AdapterDevice { adapter, port, bus, target, unit, max_transfer, bounce: Aligned::default() })
     }
 }
 
@@ -302,6 +331,9 @@ impl Transport for AdapterDevice {
             crate::wipe(unsafe { std::slice::from_raw_parts_mut(buffer, len) });
         }
         if let Some(e) = trouble {
+            if works_with_tape(cdb[0]) && !lost().contains(&self.port) {
+                lost().push(self.port);
+            }
             return Err(e);
         }
         let transferred = (rq.spt.DataTransferLength as usize).min(len);
@@ -378,6 +410,21 @@ mod tests {
         tapes_in(9, &reply(), &mut found);
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].path.as_str(), found[0].product.as_str(), found[0].claimed), (r"\\.\Scsi9:0:4:0", "Ultrium 6-SCSI", false));
+    }
+
+    #[test]
+    fn asks_the_card_without_a_drive_unless_it_was_lost() {
+        let mut drives = vec![];
+        tapes_in(9, &reply(), &mut drives);
+        let ports = |cards: &[u8], drives: &[Found], lost: &[u8]| to_ask(cards, drives, lost).into_iter().map(|(p, d)| (p, d.is_some())).collect::<Vec<_>>();
+        // With a drive, only its card.
+        assert_eq!(ports(&[8, 9], &drives, &[]), [(9, true)]);
+        assert_eq!(ports(&[8, 9], &[], &[]), [(8, false), (9, false)]);
+        assert_eq!(ports(&[9], &[], &[9]), []);
+        // It's back.
+        assert_eq!(ports(&[9], &drives, &[9]), [(9, true)]);
+        assert!(works_with_tape(crate::opcode::WRITE_6) && works_with_tape(crate::opcode::LOCATE_16));
+        assert!(!works_with_tape(crate::opcode::INQUIRY) && !works_with_tape(crate::opcode::LOG_SENSE));
     }
 
     #[test]
