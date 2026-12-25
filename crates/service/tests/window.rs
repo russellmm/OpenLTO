@@ -812,8 +812,9 @@ fn testing_the_drive() {
     b.wait();
     let l = b.ask("everything", json!({}))["tested"].clone();
     let short: Vec<_> = l.as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap(), t["grade"].as_str().unwrap(), t["tests"].as_array().unwrap().len())).collect();
-    assert_eq!(short, [("Photos", "excellent", 3), ("Worn", "poor", 1)], "{l:#}");
-    assert!((l[1]["tests"][0]["twice"].as_f64().unwrap() - 60.0 / 192.0).abs() < 0.01 && l[1]["tests"][0]["loads"].as_u64().is_some(), "{l:#}");
+    // The third one was taken off the list, so it goes by its number.
+    assert_eq!(short, [("Photos", "excellent", 3), ("REAL3", "excellent", 1), ("Worn", "poor", 1)], "{l:#}");
+    assert!((l[2]["tests"][0]["twice"].as_f64().unwrap() - 60.0 / 192.0).abs() < 0.01 && l[2]["tests"][0]["loads"].as_u64().is_some(), "{l:#}");
 
     // Stopped in the middle, or too hot.
     desk.1.store(true, Ordering::SeqCst);
@@ -1364,6 +1365,14 @@ fn how_a_tape_does_over_time() {
     assert_eq!(health(&b)["points"][0]["kind"], "test");
     // Nobody is reminded of an empty tape.
     assert_eq!(health(&b)["read"], json!(null));
+
+    // Off the list, it's still compared with the others, by its number. And it has its name again once it's back.
+    let compared = |b: &Bench| (b.ask("everything", json!({}))["compared"].clone(), b.ask("everything", json!({}))["tested"][0]["name"].clone());
+    let before = compared(&b);
+    b.ask("remove_tape", json!({ "tape": "REAL1", "typed": "" }));
+    assert_eq!(compared(&b), (before.0.clone(), json!("REAL1")));
+    b.ask("read_tape", json!({}));
+    assert_eq!(compared(&b), (before.0, json!("Photos")));
 }
 
 #[test]

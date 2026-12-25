@@ -178,14 +178,24 @@ pub fn lately(points: &[Point]) -> Lately {
     l
 }
 
-/// The real tapes on the list that OpenLTO knows enough about, the best one first.
-pub fn compared(library: &Library) -> Vec<(KnownTape, Lately)> {
-    let all = library.health();
-    let mut found: Vec<_> = library.tapes().into_iter().filter(|t| t.real).filter_map(|t| {
-        let l = lately(all.get(&t.serial)?);
-        (l.order.is_some() || l.wrote + l.read >= ENOUGH).then_some((t, l))
+/// A real tape that OpenLTO knows enough about.
+pub struct Compared {
+    pub serial: String,
+    /// Nothing if it isn't on the list, such as after somebody took it off. What it did still counts: it's the same tape if
+    /// it comes back, whatever is on it by then.
+    pub name: Option<String>,
+    pub lately: Lately,
+}
+
+/// All of those, the best one first.
+pub fn compared(library: &Library) -> Vec<Compared> {
+    let known = library.tapes();
+    let mut found: Vec<_> = library.health().iter().filter_map(|(serial, points)| {
+        let l = lately(points);
+        let name = known.iter().find(|t| t.serial == *serial).map(|t| t.name.clone());
+        (l.order.is_some() || l.wrote + l.read >= ENOUGH).then(|| Compared { serial: serial.clone(), name, lately: l })
     }).collect();
-    found.sort_by(|(_, a), (_, b)| best_first(a, b));
+    found.sort_by(|a, b| best_first(&a.lately, &b.lately));
     found
 }
 
@@ -246,10 +256,10 @@ fn together(a: &Point, b: &Point) -> Point {
 /// The same as text, for the report.
 pub fn list(library: &Library) -> String {
     let gb = |n: u64| n as f64 / 1e9;
-    let line = |(t, l): (KnownTape, Lately)| {
+    let line = |Compared { serial, name, lately: l }: Compared| {
         let written = l.twice.map_or(String::new(), |s| format!("{:.1}% rewritten in {:.0} GB, ", s * 100.0, gb(l.wrote)));
         let corrected = l.corrections.map_or(String::new(), |c| format!(", {c:.0} of 1,000 pieces corrected in {:.0} GB read", gb(l.read)));
-        format!("  {:<11}{} ({}): {written}{} retries{corrected}\n", l.grade.unwrap_or("not known"), t.name, t.serial, l.retries)
+        format!("  {:<11}{} ({}): {written}{} retries{corrected}\n", l.grade.unwrap_or("not known"), name.as_deref().unwrap_or("not in the list"), serial, l.retries)
     };
     compared(library).into_iter().map(line).collect()
 }

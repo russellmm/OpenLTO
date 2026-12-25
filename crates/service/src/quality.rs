@@ -60,7 +60,7 @@ fn describe(r: &Record, t: &Tested) -> Value {
     v
 }
 
-/// Every tape on the list that was tested, the best one first. Its newest test comes first, and that's the one that counts.
+/// Every tape that was tested, the best one first. One that isn't on the list anymore is called by its serial number. Its newest test comes first, and that's the one that counts.
 pub fn tapes(library: &Library) -> Value {
     let (all, names) = (library.activity(), library.tapes());
     let mut found: Vec<(Grade, f64, String, Value)> = vec![];
@@ -70,7 +70,7 @@ pub fn tapes(library: &Library) -> Value {
         }
         let tests: Vec<Value> = all.iter().filter(|x| x.kind == "test" && x.tape == r.tape).filter_map(|x| Some(describe(x, x.tested.as_ref()?))).collect();
         let Some(newest) = &r.tested else { continue };
-        let Some(name) = names.iter().find(|t| t.serial == r.tape).map(|t| &t.name) else { continue };
+        let name = names.iter().find(|t| t.serial == r.tape).map_or(&r.tape, |t| &t.name);
         let (grade, share) = (grade(newest), newest.rewrites.map_or(f64::MAX, twice));
         found.push((grade, share, r.tape.clone(), json!({ "serial": r.tape, "name": name, "grade": grade.name(), "tests": tests })));
     }

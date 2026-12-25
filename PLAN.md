@@ -76,7 +76,7 @@
 | List of all tapes, with contents, free space, grade, where it's kept and notes | Done | |
 | Add a tape that OpenLTO doesn't know, from the tape alone | Done | A complete recovery on another PC hasn't been tried |
 | How each tape does over time, with warnings and reminders | Done | |
-| A grade for each tape from all its recent jobs, and a list with the best one first | Done | Every kind of job counts since 1.0.6 |
+| A grade for each tape from all its recent jobs, and a list with the best one first | Done | Every kind of job counts since 1.0.6. A tape that was taken off the list stays in it, under its serial number (1.0.8) |
 | Copy one tape to another, through memory or a folder | Done | Real tapes: 47,322 files, 11.5 GB |
 | Files on two tapes, and which files are safe to delete | Done | OpenLTO never deletes them itself |
 | Printed labels and a list of contents | Done | Without barcodes: a single drive has no use for them |
