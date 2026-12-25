@@ -11,7 +11,7 @@ const totalWidth = (cols, w) => cols.reduce((s, c) => s + (c.fixed || w[c.id] ||
  */
 function grid(id, cols, lines, cls = '') {
   const w = widthsOf(id), last = cols.at(-1);
-  return html`<div class="grid" data-key="${id}"><table class="${cls} ${w ? 'sized' : ''}" data-grid="${id}" style="${w ? `width:${totalWidth(cols, w)}px` : ''}"><colgroup>${cols.map(c => html`<col class="${(c.cls || '').match(/\b(hide|spare)\b/g)?.join(' ') || ''}" style="${c.fixed ? `width:${c.fixed}px` : w?.[c.id] && c !== last ? `width:${w[c.id]}px` : ''}">`)}</colgroup>
+  return html`<div class="grid" data-key="${id}"><table class="${cls} ${w ? 'sized' : ''}" data-grid="${id}" style="${w ? `width:${totalWidth(cols, w)}px` : ''}"><colgroup>${cols.map(c => html`<col class="${(c.cls || '').match(/\b(hide|spare|extra)\b/g)?.join(' ') || ''}" style="${c.fixed ? `width:${c.fixed}px` : w?.[c.id] && c !== last ? `width:${w[c.id]}px` : ''}">`)}</colgroup>
     <tr>${cols.map(c => html`<th class="${c.cls || ''}" data-col="${c.id}" data-min="${c === last ? c.min || 90 : ''}" data-fixed="${c.fixed || ''}" ${c.sorted ? raw(`aria-sort="${c.sorted}"`) : ''}>${c.title ?? c.name}${c.fixed || c === last ? '' : grip(c.id, c.name)}</th>`)}</tr>${lines}</table></div>`;
 }
 /** A box at the top of a column of boxes. `state` is on, some or off. */

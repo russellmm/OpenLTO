@@ -227,7 +227,14 @@ impl Service {
                     v
                 }).collect::<Vec<_>>(),
                 "tapes": l.tapes(),
-                "activity": l.activity(),
+                "activity": l.activity().iter().enumerate().map(|(i, r)| {
+                    let mut v = json!(r);
+                    // The Overview screen tells about the newest one.
+                    if i == 0 && l.gone(r) {
+                        v["gone"] = json!(true);
+                    }
+                    v
+                }).collect::<Vec<_>>(),
                 "tested": quality::tapes(l),
                 // The best tape first.
                 "compared": health::compared(l).into_iter().map(|c| c.serial).collect::<Vec<_>>(),

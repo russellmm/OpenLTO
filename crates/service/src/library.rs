@@ -1119,6 +1119,20 @@ impl Library {
         }).collect()
     }
 
+    /// Whether what a backup wrote is certainly gone: its tape was erased since then, or the practice tape was deleted. A real
+    /// tape that isn't in the list may still have it.
+    pub fn gone(&self, r: &Record) -> bool {
+        if r.kind != "backup" || r.result == "run" || r.folder.is_empty() || r.done.files == 0 {
+            return false;
+        }
+        let made = lock(&self.tapes).iter().find(|t| t.serial == r.tape).map(|t| t.made);
+        match made {
+            None => r.tape.starts_with("PRACTICE"),
+            // That's the quick way. After the tape was read in again, only its list of files tells.
+            Some(made) => r.started <= made && self.kept_book(&r.tape).is_some_and(|b| Self::find(&b, &r.folder).is_none()),
+        }
+    }
+
     pub fn forget_job(&self, name: &str) -> Answer<()> {
         let mut all = lock(&self.jobs);
         all.retain(|j| j.name != name);

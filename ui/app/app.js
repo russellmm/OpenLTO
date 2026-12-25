@@ -173,7 +173,7 @@ const CLICKS = {
   job: v => { const b = data.jobs.find(j => j.name === v); if (b.elsewhere) return elsewhere(b); load(data.jobs.find(j => j.name === v)); view.step = 0; view.part = 'folders'; open(''); go('backup'); },
   run: v => { const j = data.jobs.find(j => j.name === v); if (j.elsewhere) return elsewhere(j); start('backup', { name: j.name, wanted: j.wanted, tape: j.tape, second: j.second, check: j.check, everything: j.everything, when: j.when }); },
   later: async () => { try { await call('next_tape', { tape: '' }); } catch (e) { fail(e); } }, single: () => { wish = { ...all(), show: 'one-tape' }; list_ = null; file = null; go('files'); },
-  forget: async () => { try { await call('forget_job', { name: plan.name }); plan.saved = false; await refresh(); } catch (e) { fail(e); } },
+  forget: forgetDialog, forgetnow: async name => { try { await call('forget_job', { name }); if (plan.name === name) plan.saved = false; $('#dialog').close(); await refresh(); await plans(); } catch (e) { fail(e); } },
   lost: async () => { $('#dialog').close(); try { await call('next_tape', { tape: '' }); } catch (e) { fail(e); } },
   next: async v => { try { await call('next_tape', { tape: v }); } catch (e) { fail(e); } },
   tape: v => { view.tape = v; draw(); }, use: v => { plan.tape = v; if (plan.second === v) plan.second = ''; compare(); if (!folders.has('')) open(''); go('backup'); }, check: v => start('check', { tape: v }),

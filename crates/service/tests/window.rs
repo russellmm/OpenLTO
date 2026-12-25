@@ -735,6 +735,43 @@ fn two_copies_on_real_tapes() {
 }
 
 #[test]
+fn a_backup_that_was_erased_since() {
+    let mut b = Bench::new("gone");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    desk.0.lock().unwrap().insert(Tape::create(&b.dir.join("REAL1"), "REAL1", 5_000_000_000).unwrap()).unwrap();
+    while b.ask("drive", json!({}))["state"] != "ready" {}
+    b.ask("prepare_tape", json!({ "tape": "REAL1", "typed": "REAL1", "name": "One" }));
+    let state = || {
+        let all = b.ask("everything", json!({}));
+        (all["activity"][0]["gone"] == true, all["jobs"][0]["copies"][0]["state"].as_str().unwrap().to_string())
+    };
+    let is = |gone: bool, state: &str| (gone, state.to_string());
+    let wanted = json!({ "include": [b.at("in")] });
+    std::thread::sleep(Duration::from_millis(1100));
+    b.backup("REAL1", wanted.clone());
+    assert_eq!(state(), is(false, "ok"));
+    // Off the list, it may still be on the tape, and it is.
+    b.ask("remove_tape", json!({ "tape": "REAL1", "typed": "" }));
+    assert_eq!(state(), is(false, "missing"));
+    std::thread::sleep(Duration::from_millis(1100));
+    b.ask("read_tape", json!({}));
+    assert_eq!(state(), is(false, "ok"));
+    b.ask("erase", json!({ "tape": "REAL1", "typed": "One", "name": "One" }));
+    assert_eq!(state(), is(true, "missing"));
+
+    let practice = b.tape("Practice");
+    b.backup(&practice, wanted);
+    assert_eq!(state(), is(false, "ok"));
+    b.ask("remove_tape", json!({ "tape": practice, "typed": "Practice" }));
+    assert_eq!(state(), is(true, "missing"));
+    // Taking it off the list of saved backups changes nothing else.
+    b.ask("forget_job", json!({ "name": "Things" }));
+    let all = b.ask("everything", json!({}));
+    assert_eq!((all["jobs"].as_array().unwrap().len(), all["activity"].as_array().unwrap().len()), (0, 2));
+}
+
+#[test]
 fn lists_from_before_they_were_compressed() {
     use std::io::Read as _;
     let b = Bench::new("compressed");
