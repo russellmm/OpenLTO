@@ -60,6 +60,7 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 
 - Look through every file on every tape, without putting a tape in. Search by name, type, tape or folder.
 - See small previews of your photos and videos. If the originals are gone, OpenLTO makes them from the tape while it checks it.
+- See how large your files are, and how much of the tape they take after the drive has compressed them.
 - See which tapes a file is on, how many versions there are, and where you keep each tape.
 - Restore a whole backup, a folder or a single file, to where it was or somewhere else.
 

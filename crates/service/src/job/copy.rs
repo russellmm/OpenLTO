@@ -183,6 +183,7 @@ fn copy(library: &Arc<Library>, watch: &mut Reporter, wish: &Wish, from: &KnownT
     let at = wish.folder.join(format!("{BEGINS}{}{ENDS}", std::process::id()));
     let _noted = wish.memory.is_none().then(|| Noted::new(library, &at));
     let between = if wish.memory.is_some() { Between::Memory } else { Between::Disk(&at) };
+    let mut all_took = None;
     let left = |all: Amount, done: Amount| Amount { files: all.files.saturating_sub(done.files), bytes: all.bytes.saturating_sub(done.bytes) };
     loop {
         watch.wind(0.0, library.fill(&from.serial), t.all.bytes);
@@ -209,19 +210,21 @@ fn copy(library: &Arc<Library>, watch: &mut Reporter, wish: &Wish, from: &KnownT
             let (mut w, _) = Writer::begin(&mut d, &to.serial).map_err(say)?;
             t.unload(&mut w, &to.serial, &load, watch)
         };
-        watch.wear(to, &mut d, &before, t.written.bytes - begun, 0, Whole::No);
+        let packed = watch.wear(to, &mut d, &before, t.written.bytes - begun, 0, Whole::No);
         drop(load);
         let (v, ended) = written.map_err(|e| match e {
             openlto_ltfs::Error::Full => format!("\"{}\" is full, and not everything fit on it. Erase it, and use a tape that holds more.", to.name),
             e => say(e),
         })?;
+        let took = super::took(library, to, &v, &mut t.packed, packed.filter(|_| ended == Ended::Done));
+        all_took = if begun == 0 { took } else { all_took.zip(took).map(|(a, b)| a + b) };
         library.learn(&to.serial, &mut d, v.clone())?;
         library.written(&to.serial);
         if ended == Ended::Stopped {
             return stopped(Some(&t));
         }
         if t.all_read() {
-            return check(library, watch, t, to, d, &v);
+            return check(library, watch, t, to, d, &v).map(|e| Ending { took: all_took, ..e });
         }
         drop(d);
         // The rest, with the old tape again.

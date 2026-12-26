@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.2.2):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -82,6 +82,7 @@
 | How each tape does over time, with warnings and reminders | Done | |
 | A grade for each tape from all its recent jobs, and a list with the best one first | Done | Every kind of job counts since 1.0.6. The limits are from HP and from published measurements (1.2.0): `crates/service/src/quality.rs` says which. A tape that was taken off the list stays in it, under its serial number (1.0.8) |
 | Copy one tape to another, through memory or a folder | Done | Real tapes: 47,322 files, 11.5 GB |
+| How much room each file, backup and tape takes after the drive compresses it | Done | Since 1.2.3. Exact for a tape, counted by the drive for a backup, and an estimate for a file: `crates/engine/src/shrink.rs` |
 | Files on two tapes, and which files are safe to delete | Done | OpenLTO never deletes them itself |
 | Printed labels and a list of contents | Done | Without barcodes: a single drive has no use for them |
 | Practice tapes, which are folders that behave like tapes | Done | |
@@ -113,7 +114,7 @@
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
-| Help: how OpenLTO and LTO tapes work, with a search | Done | 31 topics, written in plain English (1.2.0) |
+| Help: how OpenLTO and LTO tapes work, with a search | Done | 32 topics, written in plain English (1.2.0) |
 | Light and dark | Done | |
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
 | Windows and Linux on the same computer use the same data | Done | Tried with WSL, not on a real Linux system |

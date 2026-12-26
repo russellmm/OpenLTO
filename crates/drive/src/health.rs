@@ -10,6 +10,7 @@ pub struct Counters {
     writing: Option<LogPage>,
     reading: Option<LogPage>,
     tape: Option<LogPage>,
+    device: Option<LogPage>,
 }
 
 /// What happened in between. Nothing where the drive didn't say.
@@ -32,6 +33,9 @@ pub struct Wear {
     pub loads: Option<u64>,
     pub written_mb: Option<u64>,
     pub read_mb: Option<u64>,
+    /// Bytes it was given to write, and what was left of them after compressing. With the tape's lists of files.
+    pub given: Option<u64>,
+    pub left: Option<u64>,
     /// The tape was too hot in a drive at some point.
     pub was_too_hot: Option<bool>,
 }
@@ -39,7 +43,7 @@ pub struct Wear {
 pub fn counters<T: Transport>(d: &mut Drive<T>) -> Counters {
     // A drive that's gone doesn't answer the other questions either.
     let Ok(writing) = d.log(0x02) else { return Counters::default() };
-    Counters { writing: Some(writing), reading: d.log(0x03).ok(), tape: d.log(0x17).ok() }
+    Counters { writing: Some(writing), reading: d.log(0x03).ok(), tape: d.log(0x17).ok(), device: d.log(0x0C).ok() }
 }
 
 pub fn since<T: Transport>(d: &mut Drive<T>, before: &Counters) -> Option<Wear> {
@@ -49,6 +53,7 @@ pub fn since<T: Transport>(d: &mut Drive<T>, before: &Counters) -> Option<Wear> 
     let read = |id| more(&before.reading, &now.reading, id);
     let tape = |id| more(&before.tape, &now.tape, id);
     now.writing.as_ref()?;
+    let device = |id| more(&before.device, &now.device, id);
     let sets_read = read(5).unwrap_or(0);
     let chip = d.attributes(0).map(|c| Cartridge::from_chip(&c)).unwrap_or_default();
     Some(Wear {
@@ -66,6 +71,8 @@ pub fn since<T: Transport>(d: &mut Drive<T>, before: &Counters) -> Option<Wear> 
         loads: chip.loads,
         written_mb: chip.written_mb,
         read_mb: chip.read_mb,
+        given: device(0),
+        left: device(1),
         was_too_hot: now.tape.as_ref().and_then(|t| t.number(0x82)).map(|n| n != 0),
     })
 }

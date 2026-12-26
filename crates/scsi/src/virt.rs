@@ -304,6 +304,9 @@ pub struct VirtualDrive {
     pub corrections: u64,
     pub failed: u16,
     read_bytes: u64,
+    /// Bytes it was given, and the part it says was left after compressing. It doesn't really compress.
+    given: u64,
+    pub squeeze: f64,
     pub temperature: u8,
     /// It says that it was too hot once, and that the tape was.
     pub was_too_hot: bool,
@@ -386,6 +389,8 @@ impl Default for VirtualDrive {
             corrections: 0,
             failed: 0,
             read_bytes: 0,
+            given: 0,
+            squeeze: 1.0,
             temperature: 34,
             was_too_hot: false,
             tape_was_too_hot: false,
@@ -556,6 +561,7 @@ impl VirtualDrive {
             }
         }
         let near_end = p.left() < p.capacity / 50;
+        self.given += len as u64;
         // Where the first encrypted block is. What was cut off doesn't count anymore.
         let first = (self.partition, 0x0224);
         let t = self.loaded()?;
@@ -825,7 +831,11 @@ impl VirtualDrive {
         let tape = if self.ready { self.tape.as_ref() } else { None };
         match page {
             0x00 => b = vec![0x00, 0x02, 0x03, 0x0C, 0x0D, 0x11, 0x12, 0x14, 0x17, 0x2E, 0x31, 0x34, 0x3E],
-            0x0C => add(0x0100, &(self.alerts >> (64 - 21) & 1).to_be_bytes()),
+            0x0C => {
+                add(0x0000, &self.given.to_be_bytes());
+                add(0x0001, &((self.given as f64 * self.squeeze) as u64).to_be_bytes());
+                add(0x0100, &(self.alerts >> (64 - 21) & 1).to_be_bytes());
+            }
             0x11 => add(0, &[0, 0, cleaning as u8, 0]),
             0x02 => {
                 let sets = tape.map_or(0, |t| t.partitions.iter().map(|p| p.used).sum::<u64>() / 2_472_960) as u32;

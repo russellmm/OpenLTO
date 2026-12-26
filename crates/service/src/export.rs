@@ -13,8 +13,8 @@ const ROWS: u32 = 1_048_575;
 /// And for the text in a cell.
 const LETTERS: usize = 32_767;
 
-const FILES: [(&str, f64); 10] = [("Name", 38.0), ("Folder", 60.0), ("Type", 10.0), ("Size in bytes", 16.0), ("Changed", 17.0), ("Put on tape", 17.0), ("Tapes", 28.0), ("Where they\u{2019}re kept", 32.0), ("Versions", 10.0), ("In your latest backups", 22.0)];
-const TAPES: [(&str, f64); 9] = [("Tape", 28.0), ("Where it\u{2019}s kept", 32.0), ("Notes", 50.0), ("Kind", 14.0), ("Serial number", 18.0), ("Files on it", 14.0), ("Bytes on it", 20.0), ("Bytes free", 20.0), ("Last written", 17.0)];
+const FILES: [(&str, f64); 11] = [("Name", 38.0), ("Folder", 60.0), ("Type", 10.0), ("Size in bytes", 16.0), ("About this much on tape", 24.0), ("Changed", 17.0), ("Put on tape", 17.0), ("Tapes", 28.0), ("Where they\u{2019}re kept", 32.0), ("Versions", 10.0), ("In your latest backups", 22.0)];
+const TAPES: [(&str, f64); 10] = [("Tape", 28.0), ("Where it\u{2019}s kept", 32.0), ("Notes", 50.0), ("Kind", 14.0), ("Serial number", 18.0), ("Files on it", 14.0), ("Size of the files", 20.0), ("Bytes of tape used", 20.0), ("Bytes free", 20.0), ("Last written", 17.0)];
 
 struct Styles {
     title: Format,
@@ -98,9 +98,12 @@ pub fn save(catalog: &Catalog, library: &Library, wish: &Wish, path: &Path) -> A
             text(s, row, 4, &t.serial)?;
             number(s, row, 5, t.used.files, &styles)?;
             number(s, row, 6, t.used.bytes, &styles)?;
-            number(s, row, 7, t.free, &styles)?;
+            if t.capacity > 0 {
+                number(s, row, 7, t.capacity.saturating_sub(t.free), &styles)?;
+            }
+            number(s, row, 8, t.free, &styles)?;
             if let Some(w) = t.written {
-                date(s, row, 8, w, &styles)?;
+                date(s, row, 9, w, &styles)?;
             }
         }
         Ok(())
@@ -126,10 +129,13 @@ fn line(s: &mut Worksheet, row: u32, f: &Listed, tapes: &str, kept: &str, styles
     text(s, row, 1, &f.folder)?;
     text(s, row, 2, &f.kind)?;
     number(s, row, 3, f.size.max(0) as u64, styles)?;
-    date(s, row, 4, f.modified, styles)?;
-    date(s, row, 5, f.made, styles)?;
-    text(s, row, 6, tapes)?;
-    text(s, row, 7, kept)?;
-    number(s, row, 8, f.versions.max(0) as u64, styles)?;
-    text(s, row, 9, if f.latest { "Yes" } else { "No" })
+    if let Some(took) = f.took {
+        number(s, row, 4, took.max(0) as u64, styles)?;
+    }
+    date(s, row, 5, f.modified, styles)?;
+    date(s, row, 6, f.made, styles)?;
+    text(s, row, 7, tapes)?;
+    text(s, row, 8, kept)?;
+    number(s, row, 9, f.versions.max(0) as u64, styles)?;
+    text(s, row, 10, if f.latest { "Yes" } else { "No" })
 }

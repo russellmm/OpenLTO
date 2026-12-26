@@ -4,6 +4,7 @@ use crate::choose::{Amount, Plan};
 use crate::history::gone_notes;
 use crate::net::{Downloads, CONNECTIONS};
 use crate::queue::{Contents, Queue, Supply, READERS};
+use crate::shrink::{Meter, Packed};
 use crate::web::{Sum, NOTE};
 use crate::{paths, Frozen, Problem, Progress, Through, Watch};
 use openlto_drive::tape::Writer;
@@ -78,6 +79,8 @@ pub struct Outcome {
     pub stored: Amount,
     /// How many files came from a snapshot, because another program was using them.
     pub frozen: u64,
+    /// How much room each file takes on the tape, as a guess.
+    pub packed: Vec<Packed>,
     /// Files that aren't on the tape, or may not be right.
     pub problems: Vec<Problem>,
     pub checked: Option<Checked>,
@@ -112,7 +115,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     let index = &session.volume().index;
     if plan.base.as_ref().is_some_and(|b| b.volume == index.uuid && b.generation != index.generation) {
         let volume = session.volume().clone();
-        return Ok(Outcome { folder: vec![], end: End::OtherContents, stored: Amount::default(), frozen: 0, problems: vec![], checked: None, volume });
+        return Ok(Outcome { folder: vec![], end: End::OtherContents, stored: Amount::default(), frozen: 0, packed: vec![], problems: vec![], checked: None, volume });
     }
     if let Some(name) = &job.rename {
         session.rename(name)?;
@@ -130,6 +133,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
 
     let mut problems = plan.problems.clone();
     let mut stored = Amount::default();
+    let mut meter = Meter::default();
     let mut end = End::Complete;
     // From the start, so that a backup that's cut off can still be read and continued.
     let mut notes: Vec<Xattr> = plan.base.iter().map(|b| b.note()).collect();
@@ -208,7 +212,8 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
                     problem(format!("On tape, this file has the same name as another one in this folder, so it was saved as \"{new}\""));
                 }
             }
-            let mut data = Counted { data, progress: &mut progress, watch, supply, n, stopped: false };
+            meter.begin(item.size);
+            let mut data = Counted { data, meter: &mut meter, progress: &mut progress, watch, supply, n, stopped: false };
             match session.add_file(&refs(&to), &source, &mut data) {
                 Ok(added) => {
                     // It was compared in memory already. This says the same about what the tape was given.
@@ -218,6 +223,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
                     if data.data.changed() {
                         problem("It changed during the backup, so the copy may not be usable".into());
                     }
+                    data.meter.end(added.id, added.bytes, to.last().map_or("", String::as_str));
                     stored.files += 1;
                     stored.bytes += added.bytes;
                     unsaved += added.bytes;
@@ -250,6 +256,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
         Ok(())
     });
     result?;
+    let packed = meter.finish();
     set_dates(&mut session, &dates)?;
     let with = |word: &str| -> Vec<Xattr> { [Xattr { key: RESULT.into(), value: word.into() }].into_iter().chain(notes.clone()).collect() };
     const FULL: &str = "tape full";
@@ -274,7 +281,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     let volume = session.finish()?;
     let checked = match early {
         Some(c) => c?,
-        None if !job.check || watch.stop() => return Ok(Outcome { folder, end, stored, frozen: queue.frozen(), problems, checked: None, volume }),
+        None if !job.check || watch.stop() => return Ok(Outcome { folder, end, stored, frozen: queue.frozen(), packed, problems, checked: None, volume }),
         None => check(w.drive(), &volume, &refs(&folder), watch)?,
     };
     // Without its list of files, a tape is hard to use, so that has to come back right too.
@@ -282,7 +289,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     if !volume.index_reads_back(w.drive())? {
         return Err(Error::Damaged("the list of files doesn't come back the way it was written".into()));
     }
-    Ok(Outcome { folder, end, stored, frozen: queue.frozen(), problems, checked: Some(checked), volume })
+    Ok(Outcome { folder, end, stored, frozen: queue.frozen(), packed, problems, checked: Some(checked), volume })
 }
 
 /// Saves the list of files. Says whether the tape was too short for all of them, so that some have to go on another one.
@@ -335,6 +342,7 @@ fn refilled(supply: &dyn Supply, n: usize, progress: &mut Progress, watch: &mut 
 /// Keeps track of how much was read, and lets a person stop in the middle of a large file.
 struct Counted<'c, 'q> {
     data: Box<dyn Contents + 'q>,
+    meter: &'c mut Meter,
     progress: &'c mut Progress,
     watch: &'c mut dyn Watch,
     supply: &'q dyn Supply,
@@ -349,6 +357,7 @@ impl std::io::Read for Counted<'_, '_> {
             return Err(std::io::Error::other("Stopped"));
         }
         let n = self.data.read(to)?;
+        self.meter.add(&to[..n]);
         self.progress.bytes += n as u64;
         (self.progress.buffer, self.progress.fetched) = (self.supply.fullness(), self.supply.fetched());
         self.watch.progress(self.progress);

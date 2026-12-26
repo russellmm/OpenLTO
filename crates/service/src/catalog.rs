@@ -4,6 +4,7 @@
 //! damaged, it's made again. It's brought up to date in the background, one tape at a time, whenever a list has changed.
 
 use crate::previews::Wanted;
+use crate::room::Room;
 use crate::library::{names, Library};
 use crate::{lock, say, Answer};
 use openlto_engine::backup::{ORIGIN, TOP};
@@ -39,11 +40,11 @@ CREATE TABLE tapes(id INTEGER PRIMARY KEY, serial TEXT UNIQUE, real INTEGER, sta
 -- A backup on a tape. One with an empty path stands for everything on the tape that isn't in a backup.
 CREATE TABLE runs(id INTEGER PRIMARY KEY, tape INTEGER, path TEXT, job TEXT, made INTEGER, changes_only INTEGER, mark INTEGER, UNIQUE(tape, path));
 -- Where files were on disk. `path` is the whole path as a person writes it, `key` the same in lowercase.
-CREATE TABLE folders(id INTEGER PRIMARY KEY, parent INTEGER, name TEXT, path TEXT, key TEXT, files INTEGER DEFAULT 0, bytes INTEGER DEFAULT 0, newest INTEGER DEFAULT 0, tapes TEXT DEFAULT '[]', UNIQUE(parent, name));
--- Size and dates are those of the newest copy. `spread` is how many tapes have a good copy of that version, `latest` whether a job's newest backup still has it.
-CREATE TABLE files(id INTEGER PRIMARY KEY, folder INTEGER, name TEXT, key TEXT, type TEXT, size INTEGER DEFAULT 0, modified INTEGER DEFAULT 0, made INTEGER DEFAULT 0, versions INTEGER DEFAULT 0, spread INTEGER DEFAULT 0, latest INTEGER DEFAULT 0, UNIQUE(folder, name));
+CREATE TABLE folders(id INTEGER PRIMARY KEY, parent INTEGER, name TEXT, path TEXT, key TEXT, files INTEGER DEFAULT 0, bytes INTEGER DEFAULT 0, took INTEGER, newest INTEGER DEFAULT 0, tapes TEXT DEFAULT '[]', UNIQUE(parent, name));
+-- Size and dates are those of the newest copy, and `took` is how much of its tape that one takes, as a guess. `spread` is how many tapes have a good copy of that version, `latest` whether a job's newest backup still has it.
+CREATE TABLE files(id INTEGER PRIMARY KEY, folder INTEGER, name TEXT, key TEXT, type TEXT, size INTEGER DEFAULT 0, took INTEGER, modified INTEGER DEFAULT 0, made INTEGER DEFAULT 0, versions INTEGER DEFAULT 0, spread INTEGER DEFAULT 0, latest INTEGER DEFAULT 0, UNIQUE(folder, name));
 -- `bad` ones didn't read back right.
-CREATE TABLE copies(file INTEGER, run INTEGER, size INTEGER, modified INTEGER, latest INTEGER, at TEXT, bad INTEGER DEFAULT 0, PRIMARY KEY(file, run)) WITHOUT ROWID;
+CREATE TABLE copies(file INTEGER, run INTEGER, size INTEGER, took INTEGER, modified INTEGER, latest INTEGER, at TEXT, bad INTEGER DEFAULT 0, PRIMARY KEY(file, run)) WITHOUT ROWID;
 CREATE INDEX copies_run ON copies(run);
 -- Totals, as JSON, and what was known to be damaged.
 CREATE TABLE facts(name TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
@@ -64,7 +65,7 @@ pub struct Wish {
     tape: String,
     /// one-tape, versions or gone.
     show: String,
-    /// name, size, modified or made.
+    /// name, size, took, modified or made.
     sort: String,
     down: bool,
     most: u64,
@@ -227,7 +228,7 @@ impl Catalog {
             // read, it's skipped until there's another.
             let Some(book) = library.kept_book(serial) else { continue };
             t.execute("UPDATE tapes SET volume = ? WHERE id = ?", params![book.uuid, tape])?;
-            Writer { t: &t, tape }.tape(&book)?;
+            Writer { t: &t, tape, room: library.room(serial, &book) }.tape(&book)?;
         }
         let damaged = library.damaged();
         t.execute_batch("INSERT OR IGNORE INTO touched SELECT file FROM copies WHERE bad; UPDATE copies SET bad = 0 WHERE bad;")?;
@@ -391,12 +392,12 @@ impl Catalog {
         // The folder may be gone since it was opened.
         let folder = if crumbs.is_empty() { 0 } else { wish.folder };
         let Test { with, text: test, values, flat } = test(wish, folder);
-        let (count, bytes): (i64, i64) = db.query_row(&format!("{with}SELECT count(*), coalesce(sum(f.size), 0) FROM files f WHERE {test}"), params_from_iter(&values), |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (count, bytes, took): (i64, i64, Option<i64>) = db.query_row(&format!("{with}SELECT count(*), coalesce(sum(f.size), 0), {TOOK} FROM files f WHERE {test}"), params_from_iter(&values), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         let way = if wish.down { "DESC" } else { "ASC" };
         let most = if wish.most == 0 { 200 } else { wish.most.min(MOST_SHOWN) };
         let mut tapes = db.prepare("SELECT DISTINCT t.serial FROM copies c JOIN runs r ON r.id = c.run JOIN tapes t ON t.id = r.tape WHERE c.file = ? ORDER BY t.real DESC, r.made DESC")?;
-        let mut find = db.prepare(&format!("{with}SELECT f.id, f.name, f.size, f.modified, f.made, f.latest, d.path FROM files f JOIN folders d ON d.id = f.folder WHERE {test} ORDER BY {} LIMIT {most}", order(wish)))?;
-        let mut files: Vec<Value> = find.query_map(params_from_iter(&values), |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "size": r.get::<_, i64>(2)?, "modified": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "latest": r.get::<_, bool>(5)?, "folder": r.get::<_, String>(6)? })))?.collect::<Done<_>>()?;
+        let mut find = db.prepare(&format!("{with}SELECT f.id, f.name, f.size, f.modified, f.made, f.latest, d.path, f.took FROM files f JOIN folders d ON d.id = f.folder WHERE {test} ORDER BY {} LIMIT {most}", order(wish)))?;
+        let mut files: Vec<Value> = find.query_map(params_from_iter(&values), |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "size": r.get::<_, i64>(2)?, "modified": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "latest": r.get::<_, bool>(5)?, "folder": r.get::<_, String>(6)?, "took": r.get::<_, Option<i64>>(7)? })))?.collect::<Done<_>>()?;
         let picks = lock(&self.picks);
         // How many of the files in the list are picked, also of those that aren't shown.
         let picked = if picks.files.is_empty() {
@@ -414,13 +415,14 @@ impl Catalog {
             f["picked"] = json!(f["id"].as_i64().is_some_and(|id| picks.files.contains_key(&id)));
             f["tapes"] = json!(tapes.query_map([f["id"].as_i64()], |r| r.get::<_, String>(0))?.collect::<Done<Vec<_>>>()?);
         }
-        let row = |r: &rusqlite::Row<'_>| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "files": r.get::<_, i64>(2)?, "bytes": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "tapes": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or_default(), "path": r.get::<_, String>(6)? }));
-        const FOLDER: &str = "SELECT id, name, files, bytes, newest, tapes, path FROM folders";
+        let row = |r: &rusqlite::Row<'_>| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "files": r.get::<_, i64>(2)?, "bytes": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "tapes": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or_default(), "path": r.get::<_, String>(6)?, "took": r.get::<_, Option<i64>>(7)? }));
+        const FOLDER: &str = "SELECT id, name, files, bytes, newest, tapes, path, took FROM folders";
         let mut folders: Vec<Value> = if flat {
             vec![]
         } else {
             let order = match wish.sort.as_str() {
                 "size" => "bytes",
+                "took" => "took",
                 "made" => "newest",
                 _ => "key",
             };
@@ -437,7 +439,7 @@ impl Catalog {
         let tapes = library.tape_names();
         let read: HashSet<String> = db.prepare("SELECT serial FROM tapes WHERE volume <> ''")?.query_map([], |r| r.get(0))?.collect::<Done<_>>()?;
         let unread: Vec<&String> = tapes.iter().filter(|(serial, _)| !read.contains(*serial)).map(|(_, name)| name).collect();
-        Ok(json!({ "unread": unread, "busy": busy, "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "picked": picked, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
+        Ok(json!({ "unread": unread, "busy": busy, "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "took": took, "picked": picked, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
     }
 
     /// Checks or unchecks files, and says what's picked then.
@@ -566,7 +568,7 @@ impl Catalog {
     pub fn each(&self, wish: &Wish, row: &mut dyn FnMut(Listed) -> Answer<()>) -> Answer<()> {
         let db = self.open().map_err(say)?;
         let Test { with, text, values, .. } = test(wish, wish.folder);
-        let mut find = db.prepare(&format!("{with}SELECT f.id, f.name, d.path, f.type, f.size, f.modified, f.made, f.versions, f.latest FROM files f JOIN folders d ON d.id = f.folder WHERE {text} ORDER BY {}", if matches!(wish.sort.as_str(), "" | "name") { format!("d.path COLLATE NOCASE {0}, f.key {0}, f.id", if wish.down { "DESC" } else { "ASC" }) } else { order(wish) })).map_err(say)?;
+        let mut find = db.prepare(&format!("{with}SELECT f.id, f.name, d.path, f.type, f.size, f.modified, f.made, f.versions, f.latest, f.took FROM files f JOIN folders d ON d.id = f.folder WHERE {text} ORDER BY {}", if matches!(wish.sort.as_str(), "" | "name") { format!("d.path COLLATE NOCASE {0}, f.key {0}, f.id", if wish.down { "DESC" } else { "ASC" }) } else { order(wish) })).map_err(say)?;
         let mut tapes = db.prepare("SELECT DISTINCT t.serial FROM copies c JOIN runs r ON r.id = c.run JOIN tapes t ON t.id = r.tape WHERE c.file = ? ORDER BY t.real DESC, r.made DESC").map_err(say)?;
         let mut rows = find.query(params_from_iter(&values)).map_err(say)?;
         while let Some(r) = rows.next().map_err(say)? {
@@ -576,6 +578,7 @@ impl Catalog {
                     folder: r.get(2)?,
                     kind: r.get(3)?,
                     size: r.get(4)?,
+                    took: r.get(9)?,
                     modified: r.get(5)?,
                     made: r.get::<_, i64>(6)? / 1000,
                     versions: r.get(7)?,
@@ -599,14 +602,14 @@ impl Catalog {
                 Ok(json!({ "id": id, "name": r.get::<_, String>(0)?, "folder": r.get::<_, String>(1)?, "type": r.get::<_, String>(2)?, "spread": r.get::<_, i64>(3)?, "latest": r.get::<_, bool>(4)?, "folder_id": r.get::<_, i64>(5)? }))
             });
             let Some(mut file) = found.optional()? else { return Ok(None) };
-            let mut copies = db.prepare("SELECT t.serial, t.real, r.path, r.job, r.made, c.size, c.modified, c.latest, c.at, t.volume, r.id FROM copies c JOIN runs r ON r.id = c.run JOIN tapes t ON t.id = r.tape WHERE c.file = ? ORDER BY r.made DESC, r.id DESC")?;
+            let mut copies = db.prepare("SELECT t.serial, t.real, r.path, r.job, r.made, c.size, c.modified, c.latest, c.at, t.volume, r.id, c.took FROM copies c JOIN runs r ON r.id = c.run JOIN tapes t ON t.id = r.tape WHERE c.file = ? ORDER BY r.made DESC, r.id DESC")?;
             let copies: Vec<Value> = copies
                 .query_map([id], |r| {
                     let (serial, run, at): (String, String, String) = (r.get(0)?, r.get(2)?, r.get(8)?);
                     let path = on_the_tape(&run, &at);
                     let id: i64 = r.get(10)?;
                     let bad = damaged.contains(&(r.get(9)?, path.clone()));
-                    Ok(json!({ "tape_name": names.get(&serial), "tape": serial, "real": r.get::<_, bool>(1)?, "job": r.get::<_, String>(3)?, "made": r.get::<_, i64>(4)? / 1000, "size": r.get::<_, i64>(5)?, "modified": r.get::<_, i64>(6)?, "latest": r.get::<_, bool>(7)?, "path": path, "damaged": bad, "run": id, "picked": picked.contains(&id) }))
+                    Ok(json!({ "tape_name": names.get(&serial), "tape": serial, "real": r.get::<_, bool>(1)?, "job": r.get::<_, String>(3)?, "made": r.get::<_, i64>(4)? / 1000, "size": r.get::<_, i64>(5)?, "took": r.get::<_, Option<i64>>(11)?, "modified": r.get::<_, i64>(6)?, "latest": r.get::<_, bool>(7)?, "path": path, "damaged": bad, "run": id, "picked": picked.contains(&id) }))
                 })?
                 .collect::<Done<_>>()?;
             file["copies"] = json!(copies);
@@ -651,6 +654,7 @@ pub struct Listed {
     pub folder: String,
     pub kind: String,
     pub size: i64,
+    pub took: Option<i64>,
     pub modified: i64,
     pub made: i64,
     pub versions: i64,
@@ -718,6 +722,7 @@ fn test(wish: &Wish, folder: i64) -> Test {
 fn order(wish: &Wish) -> String {
     let by = match wish.sort.as_str() {
         "size" => "size",
+        "took" => "took",
         "modified" => "modified",
         "made" => "made",
         _ => "key",
@@ -762,6 +767,7 @@ fn milliseconds(t: Time) -> i64 {
 struct Writer<'a> {
     t: &'a Transaction<'a>,
     tape: i64,
+    room: Room,
 }
 
 /// What `D:\` is called on the screen: as on disk.
@@ -875,7 +881,7 @@ impl Writer<'_> {
                             self.t.last_insert_rowid()
                         }
                     };
-                    self.t.prepare_cached("INSERT INTO copies(file, run, size, modified, latest, at) VALUES(?, ?, ?, ?, 1, ?)")?.execute(params![file, run, f.length.min(i64::MAX as u64) as i64, f.times.modified.seconds, place])?;
+                    self.t.prepare_cached("INSERT INTO copies(file, run, size, took, modified, latest, at) VALUES(?, ?, ?, ?, ?, 1, ?)")?.execute(params![file, run, f.length.min(i64::MAX as u64) as i64, self.room.of(f.id, f.length).map(|n| n.min(i64::MAX as u64) as i64), f.times.modified.seconds, place])?;
                     self.t.prepare_cached("INSERT OR IGNORE INTO touched VALUES(?)")?.execute([file])?;
                 }
                 Entry::Dir(d) if has_files(e) => self.fill(self.folder(id, &path, name)?, d, run, &place)?,
@@ -979,6 +985,9 @@ fn tighten(db: &Connection) -> Done<bool> {
 }
 
 /// Works out what's shown about each file and folder from the copies.
+/// What files take on tape together, and nothing if it isn't known for one of them.
+const TOOK: &str = "CASE WHEN count(took) = count(*) THEN coalesce(sum(took), 0) END";
+
 fn add_up(t: &Transaction<'_>) -> Done {
     t.execute_batch(
         "DELETE FROM files WHERE id IN (SELECT file FROM touched) AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.file = files.id);
@@ -986,8 +995,8 @@ fn add_up(t: &Transaction<'_>) -> Done {
              SELECT c.file, count(DISTINCT c.size || ' ' || c.modified) versions, max(c.latest) latest
              FROM touched x JOIN copies c ON c.file = x.file GROUP BY c.file) a WHERE a.file = files.id;
          -- With max() alone, SQLite takes the other columns from the row that has it.
-         UPDATE files SET size = a.size, modified = a.modified, made = a.made FROM (
-             SELECT c.file, c.size, c.modified, max(r.made) made FROM touched x JOIN copies c ON c.file = x.file JOIN runs r ON r.id = c.run GROUP BY c.file) a WHERE a.file = files.id;
+         UPDATE files SET size = a.size, took = a.took, modified = a.modified, made = a.made FROM (
+             SELECT c.file, c.size, c.took, c.modified, max(r.made) made FROM touched x JOIN copies c ON c.file = x.file JOIN runs r ON r.id = c.run GROUP BY c.file) a WHERE a.file = files.id;
          -- Only good copies of the newest version count. A practice tape is on this computer's own disk, so it doesn't count
          -- as another tape next to a real one.
          UPDATE files SET spread = (
@@ -999,11 +1008,13 @@ fn add_up(t: &Transaction<'_>) -> Done {
         parent: i64,
         files: i64,
         bytes: i64,
+        /// Nothing if it isn't known for one of the files.
+        took: Option<i64>,
         made: i64,
         tapes: BTreeSet<String>,
     }
-    let mut all: HashMap<i64, Sum> = t.prepare("SELECT id, parent FROM folders")?.query_map([], |r| Ok((r.get(0)?, Sum { parent: r.get(1)?, ..Sum::default() })))?.collect::<Done<_>>()?;
-    let own: Vec<(i64, i64, i64, i64)> = t.prepare("SELECT folder, count(*), sum(size), max(made) FROM files GROUP BY folder")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Done<_>>()?;
+    let mut all: HashMap<i64, Sum> = t.prepare("SELECT id, parent FROM folders")?.query_map([], |r| Ok((r.get(0)?, Sum { parent: r.get(1)?, took: Some(0), ..Sum::default() })))?.collect::<Done<_>>()?;
+    let own: Vec<(i64, i64, i64, i64, Option<i64>)> = t.prepare(&format!("SELECT folder, count(*), sum(size), max(made), {TOOK} FROM files GROUP BY folder"))?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<Done<_>>()?;
     let on: Vec<(i64, String)> = t.prepare("SELECT DISTINCT f.folder, t.serial FROM copies c JOIN files f ON f.id = c.file JOIN runs r ON r.id = c.run JOIN tapes t ON t.id = r.tape")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Done<_>>()?;
     let up = |all: &mut HashMap<i64, Sum>, from: i64, change: &dyn Fn(&mut Sum)| {
         let mut at = from;
@@ -1012,20 +1023,20 @@ fn add_up(t: &Transaction<'_>) -> Done {
             at = s.parent;
         }
     };
-    for (folder, files, bytes, made) in own {
-        up(&mut all, folder, &|s| (s.files, s.bytes, s.made) = (s.files + files, s.bytes + bytes, s.made.max(made)));
+    for (folder, files, bytes, made, took) in own {
+        up(&mut all, folder, &|s| (s.files, s.bytes, s.made, s.took) = (s.files + files, s.bytes + bytes, s.made.max(made), s.took.zip(took).map(|(a, b)| a + b)));
     }
     for (folder, serial) in on {
         up(&mut all, folder, &|s| {
             s.tapes.insert(serial.clone());
         });
     }
-    let mut set = t.prepare("UPDATE folders SET files = ?2, bytes = ?3, newest = ?4, tapes = ?5 WHERE id = ?1 AND (files, bytes, newest, tapes) <> (?2, ?3, ?4, ?5)")?;
+    let mut set = t.prepare("UPDATE folders SET files = ?2, bytes = ?3, newest = ?4, tapes = ?5, took = ?6 WHERE id = ?1 AND (files, bytes, newest, tapes, coalesce(took, -1)) <> (?2, ?3, ?4, ?5, coalesce(?6, -1))")?;
     for (id, s) in &all {
         if s.files == 0 {
             t.prepare_cached("DELETE FROM folders WHERE id = ?")?.execute([id])?;
         } else {
-            set.execute(params![id, s.files, s.bytes, s.made, json!(s.tapes).to_string()])?;
+            set.execute(params![id, s.files, s.bytes, s.made, json!(s.tapes).to_string(), s.took])?;
         }
     }
     facts(t)
@@ -1034,8 +1045,8 @@ fn add_up(t: &Transaction<'_>) -> Done {
 /// The numbers for the whole screen. Adding them up takes a moment with many files, so that's done once.
 fn facts(db: &Connection) -> Done {
     let types: Vec<Value> = db.prepare("SELECT type, count(*) n, sum(size) FROM files GROUP BY type ORDER BY 3 DESC, 1")?.query_map([], |r| Ok(json!({ "type": r.get::<_, String>(0)?, "files": r.get::<_, i64>(1)?, "bytes": r.get::<_, i64>(2)? })))?.collect::<Done<_>>()?;
-    let all = db.query_row("SELECT count(*), coalesce(sum(size), 0), coalesce(sum(spread < 2), 0), coalesce(sum(versions > 1), 0), coalesce(sum(latest = 0), 0), coalesce(sum(CASE WHEN spread < 2 THEN size END), 0) FROM files", [], |r| {
-        Ok(json!({ "files": r.get::<_, i64>(0)?, "bytes": r.get::<_, i64>(1)?, "one_tape": r.get::<_, i64>(2)?, "versions": r.get::<_, i64>(3)?, "gone": r.get::<_, i64>(4)?, "one_tape_bytes": r.get::<_, i64>(5)? }))
+    let all = db.query_row("SELECT count(*), coalesce(sum(size), 0), coalesce(sum(spread < 2), 0), coalesce(sum(versions > 1), 0), coalesce(sum(latest = 0), 0), coalesce(sum(CASE WHEN spread < 2 THEN size END), 0), CASE WHEN count(took) = count(*) THEN coalesce(sum(took), 0) END FROM files", [], |r| {
+        Ok(json!({ "files": r.get::<_, i64>(0)?, "bytes": r.get::<_, i64>(1)?, "one_tape": r.get::<_, i64>(2)?, "versions": r.get::<_, i64>(3)?, "gone": r.get::<_, i64>(4)?, "one_tape_bytes": r.get::<_, i64>(5)?, "took": r.get::<_, Option<i64>>(6)? }))
     })?;
     let mut put = db.prepare("INSERT OR REPLACE INTO facts VALUES(?, ?)")?;
     put.execute(params!["types", json!(types).to_string()])?;

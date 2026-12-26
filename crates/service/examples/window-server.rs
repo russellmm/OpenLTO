@@ -185,6 +185,11 @@ fn answer(mut s: TcpStream, service: &Home, port: u16) -> std::io::Result<()> {
     if let (true, "POST", Some(name)) = (ours, method, path.strip_prefix("/call/")) {
         let mut body = vec![0; length];
         lines.read_exact(&mut body)?;
+        // For ending it from a program with fewer rights than it has.
+        if name == "quit" {
+            reply("200 OK", "application/json", b"{}")?;
+            std::process::exit(0);
+        }
         let args: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
         let out = service.call(name, args).map_or_else(|e| json!({ "error": e }), |v| json!({ "ok": v }));
         return reply("200 OK", "application/json", out.to_string().as_bytes());

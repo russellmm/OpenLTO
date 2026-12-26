@@ -9,6 +9,7 @@ use openlto_drive::heat::Tell;
 use openlto_drive::tape::Writer;
 use openlto_drive::{report::status, Drive};
 use crate::health::{self, Health, Point};
+use crate::room::Room;
 use crate::real::{AnyDrive, Real};
 use crate::schedule::When;
 use crate::snapshot::Snapshots;
@@ -17,6 +18,7 @@ use openlto_engine::choose::Amount;
 use openlto_engine::history::{based_on, newest, Damaged, Folder, Kept};
 use openlto_engine::uranium::open_any;
 use openlto_engine::web::is_address;
+use openlto_engine::shrink::Packed;
 use openlto_engine::{Base, History};
 use openlto_ltfs::{name, Dir, Entry, Index, State, Time, Volume};
 use openlto_scsi::virt::{Tape, VirtualDrive};
@@ -120,6 +122,9 @@ pub struct Record {
     pub started: i64,
     pub ended: Option<i64>,
     pub done: Amounts,
+    /// The bytes of tape that those files took, if the drive counted them.
+    #[serde(default)]
+    pub took: Option<u64>,
     /// good, warn, bad or run.
     pub result: String,
     pub text: String,
@@ -474,6 +479,28 @@ impl Library {
         Ok(())
     }
 
+    /// What's known about how much room each file on this tape takes.
+    fn room_file(&self, serial: &str) -> PathBuf {
+        self.folder.join("books").join(format!("{}.room.gz", file_name(serial)))
+    }
+
+    fn read_room(&self, serial: &str) -> Room {
+        fs::read(self.room_file(serial)).ok().and_then(|b| Room::from_text(&unpack(&b).ok()?)).unwrap_or_default()
+    }
+
+    /// The same, with a guess for files that nothing is known about.
+    pub fn room(&self, serial: &str, book: &Index) -> Room {
+        self.tape(serial).map_or_else(|_| Room::default(), |t| self.read_room(serial).fit(&t, book))
+    }
+
+    /// Keeps how much room new files take. That has to be before `learn`, which has the Files screen look at them.
+    pub fn keep_room(&self, serial: &str, volume: &str, packed: &[Packed]) {
+        let mut room = self.read_room(serial);
+        room.add(volume, packed);
+        // Without it, they count like the rest of the tape.
+        let _ = pack(&room.to_text()).and_then(|b| disk::replace(&self.room_file(serial), b, disk::For::Anybody));
+    }
+
     /// Compresses the lists of files from before 1.0.14. One that can't be, such as on a full disk, stays for the next time.
     fn pack_old_books(&self) {
         for t in lock(&self.tapes).iter() {
@@ -817,6 +844,7 @@ impl Library {
         *lock(&self.whole) = None;
         let _ = fs::remove_file(self.book_file(serial));
         let _ = fs::remove_file(self.old_book_file(serial));
+        let _ = fs::remove_file(self.room_file(serial));
         if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
             (t.used, t.free, t.written, t.cut_off, t.made) = (Amounts::default(), 0, None, false, now());
         }
@@ -839,10 +867,9 @@ impl Library {
     pub fn learn(&self, serial: &str, drive: &mut AnyDrive, volume: Volume) -> Answer<()> {
         let (free, total) = status(drive).map_err(say)?.cartridge.and_then(|c| c.partitions.last().map(|p| (p.0 << 20, p.1 << 20))).unwrap_or((0, 0));
         let text = volume.index.to_xml().map_err(say)?;
-        // Before the file, so that whoever sees the new file also gets the new list.
+        // Before the file, so that whoever sees the new file also gets the new list, and how full the tape is.
         lock(&self.books).insert(serial.into(), Arc::new(volume.index.clone()));
         *lock(&self.whole) = None;
-        self.write_book(serial, &text).map_err(say)?;
         {
             let mut all = lock(&self.tapes);
             if let Some(t) = all.iter_mut().find(|t| t.serial == serial) {
@@ -857,6 +884,7 @@ impl Library {
                 }
             }
         }
+        self.write_book(serial, &text).map_err(say)?;
         self.save("tapes.json", &*lock(&self.tapes))
     }
 

@@ -338,6 +338,7 @@ impl Reporter {
         record.unchanged = end.unchanged.map(Amounts::from);
         record.unproven = end.unproven;
         record.unknown = end.unknown;
+        record.took = end.took;
         record.frozen = end.frozen;
         // A test says it by itself.
         record.alerts = if end.tested.is_some() { vec![] } else { unique(lock(&self.running.warned).new.iter().map(|(_, a)| *a)).iter().map(|a| a.0).collect() };
@@ -427,12 +428,15 @@ impl Reporter {
         self.in_drive = false;
     }
 
-    /// Keeps what the drive counted since `before`, for the tape's own history.
-    fn wear(&self, tape: &KnownTape, drive: &mut AnyDrive, before: &Counters, wrote: u64, read: u64, whole: Whole) {
+    /// Keeps what the drive counted since `before`, for the tape's own history. Says how many bytes it was given to write, and
+    /// what was left of them after compressing.
+    fn wear(&self, tape: &KnownTape, drive: &mut AnyDrive, before: &Counters, wrote: u64, read: u64, whole: Whole) -> Option<(u64, u64)> {
         if !tape.real {
-            return;
+            return None;
         }
-        if let Some(w) = health::since(drive, before) {
+        let w = health::since(drive, before)?;
+        let packed = w.given.zip(w.left);
+        {
             if let Ok(a) = drive.alerts() {
                 self.running.hear(&tape.serial, Heard::Alerts(a));
             }
@@ -441,6 +445,7 @@ impl Reporter {
             p.alerts = alerts.iter().map(|a| a.0).collect();
             self.library.keep_health(&tape.serial, p);
         }
+        packed
     }
 
     /// For the drive with this tape: hears its temperature and its warnings, and ends the job cleanly if it's too hot.
@@ -539,6 +544,8 @@ struct Ending {
     text: String,
     done: Amount,
     problems: Vec<Problem>,
+    /// Bytes of tape, if it's known for all of it.
+    took: Option<u64>,
     folder: String,
     checked: bool,
     unproven: Vec<OnTape>,
@@ -550,7 +557,7 @@ struct Ending {
 
 impl Ending {
     fn new(result: &'static str, text: impl Into<String>) -> Ending {
-        Ending { result, text: text.into(), done: Amount::default(), problems: vec![], folder: String::new(), checked: false, unproven: vec![], unknown: 0, unchanged: None, frozen: 0, tested: None }
+        Ending { result, text: text.into(), done: Amount::default(), problems: vec![], took: None, folder: String::new(), checked: false, unproven: vec![], unknown: 0, unchanged: None, frozen: 0, tested: None }
     }
 }
 
@@ -620,6 +627,27 @@ fn tape_speed(capacity: u64) -> u64 {
     if (1..4_000_000_000_000).contains(&capacity) { 180_000_000 } else { 400_000_000 }
 }
 
+/// Keeps how much room each of the new files takes, and says what it is for all of them. Practice tapes don't compress.
+/// `counted` is what the drive counted, as long as it's only about these files.
+fn took(library: &Library, tape: &KnownTape, volume: &openlto_ltfs::Volume, files: &mut Vec<shrink::Packed>, counted: Option<(u64, u64)>) -> Option<u64> {
+    if !tape.real || files.is_empty() {
+        return None;
+    }
+    if let Some((given, left)) = counted {
+        shrink::settle(files, given, left);
+    }
+    // If the tape was full, the last ones may have to go on another one.
+    let mut there = HashSet::new();
+    volume.index.walk(&mut |_, e| {
+        if let openlto_ltfs::Entry::File(f) = e {
+            there.insert(f.id);
+        }
+    });
+    files.retain(|f| there.contains(&f.id));
+    library.keep_room(&tape.serial, &volume.index.uuid, files);
+    Some(files.iter().map(|f| f.share * f.size as f64).sum::<f64>() as u64)
+}
+
 /// What the drive has counted so far. Practice tapes have nothing to count.
 fn counted(tape: &KnownTape, drive: &mut AnyDrive) -> Counters {
     if tape.real { health::counters(drive) } else { Counters::default() }
@@ -635,8 +663,8 @@ enum Part {
     PutOff,
     /// The tape was full already. Says whether an earlier backup on it can be continued.
     Full(bool),
-    /// How it went, and how much room there was before. Boxed because it's large.
-    Written(Box<(Plan, Outcome, KnownTape)>),
+    /// How it went, how much room there was before, and how much the files took. Boxed because it's large.
+    Written(Box<(Plan, Outcome, KnownTape, Option<u64>)>),
 }
 
 struct Backup {
@@ -721,14 +749,17 @@ impl Backup {
             };
             // Also if it went wrong: that's when these numbers say the most.
             let read = |o: &Outcome| o.checked.as_ref().map_or(0, |c| c.good.bytes);
-            watch.wear(&known, &mut drive, &before, out.as_ref().map_or(0, |o| o.stored.bytes), out.as_ref().map_or(0, read), Whole::No);
-            let out = out.map_err(say)?;
+            let packed = watch.wear(&known, &mut drive, &before, out.as_ref().map_or(0, |o| o.stored.bytes), out.as_ref().map_or(0, read), Whole::No);
+            let mut out = out.map_err(say)?;
+            // Otherwise, a part of a file may be on the tape that doesn't count.
+            let packed = packed.filter(|_| out.end == End::Complete);
+            let took = took(library, &known, &out.volume, &mut out.packed, packed);
             library.learn(tape, &mut drive, out.volume.clone())?;
             // That was a guess. Now the drive has said how full it is.
             watch.wind(library.fill(tape), 0.0, 0);
             if out.end != End::OtherContents {
                 library.written(tape);
-                return Ok(Part::Written(Box::new((plan, out, known))));
+                return Ok(Part::Written(Box::new((plan, out, known, took))));
             }
             // Another computer wrote to it. OpenLTO knows that now, so the comparison comes out right.
             tries += 1;
@@ -827,7 +858,8 @@ impl Backup {
                     }
                 }
                 Part::Written(done) => {
-                    let (plan, out, before) = *done;
+                    let (plan, out, before, took) = *done;
+                    end.took = if used.is_empty() { took } else { end.took.zip(took).map(|(a, b)| a + b) };
                     if used.is_empty() {
                         unchanged = plan.base.is_some().then_some(plan.unchanged);
                         // The files that didn't change count too, and they may be on another tape.

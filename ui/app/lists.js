@@ -1,7 +1,9 @@
 // Lists with columns that can be made wider or narrower, and boxes that check everything in a list.
 const NARROWEST = 48, WIDEST = 2000;
+/** Columns that weren't there yet when somebody may have chosen the widths of the others. */
+const LATER = { files: { took: 76 } };
 /** Somebody's own widths for a list, in pixels, once they've changed one. */
-const widthsOf = id => data.settings.columns?.[id];
+const widthsOf = id => { const w = data.settings.columns?.[id]; return w && { ...LATER[id], ...w }; };
 /** The line between two columns, for dragging. The arrow keys move it too, and a double click fits the column to what's in it. */
 const grip = (col, name, side = '') => html`<span class="grip ${side}" data-grip="${col}" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of ${name}" title="Drag to change the width. Double-click to fit."></span>`;
 const totalWidth = (cols, w) => cols.reduce((s, c) => s + (c.fixed || w[c.id] || 120), 0);

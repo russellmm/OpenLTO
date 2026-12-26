@@ -102,7 +102,7 @@ dialog .bar{background:var(--tint)}dialog .bar i{background:var(--brand)}
 .saved td:first-child{min-width:120px}.saved td{padding-top:3px;padding-bottom:3px}.acts button+button,.acts small+button{margin-left:14px}
 /* files */
 .filters{display:grid;grid-template-columns:minmax(220px,1fr) repeat(3,minmax(130px,200px));gap:10px;padding:14px}
-.files{table-layout:auto}.files small{overflow-wrap:anywhere}.sort{font-size:13px;color:var(--soft);white-space:nowrap}.files th.num:not(:last-child),.files td.num:not(:last-child){padding-right:24px}.files td.hide{white-space:nowrap}.files td.hide:last-child{white-space:normal}.files:not(.sized) td.hide:last-child{min-width:130px}.notes{white-space:pre-wrap;margin:6px 0 10px}
+.files{table-layout:auto}.files small{overflow-wrap:anywhere}.sort{font-size:13px;color:var(--soft);white-space:nowrap}.files th.num:not(:last-child),.files td.num:not(:last-child){padding-right:24px}.files td.hide,.files td.extra,.files th.num{white-space:nowrap}.files td.hide:last-child{white-space:normal}.files:not(.sized) td.hide:last-child{min-width:130px}.notes{white-space:pre-wrap;margin:6px 0 10px}
 .beside{position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto}@media(max-width:1240px){.page.wide .two{grid-template-columns:minmax(0,1fr)}.beside{position:static;max-height:none}.beside.open{order:-1}}
 .copies li{border-top:1px solid var(--line);padding:7px 0;display:grid;gap:3px;justify-items:start}.copies button{min-height:32px;padding:4px 12px}.copies .tag{margin:2px 0}
 @media(max-width:1180px){.filters{grid-template-columns:repeat(3,minmax(0,1fr))}.filters input{grid-column:1/-1}}

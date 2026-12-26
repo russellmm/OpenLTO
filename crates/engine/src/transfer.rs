@@ -9,6 +9,7 @@
 use crate::backup::{only_this_file, refs};
 use crate::choose::Amount;
 use crate::history::{Base, BASED_ON};
+use crate::shrink::{Meter, Packed};
 use crate::{Problem, Progress, Through, Watch};
 use openlto_drive::tape::Writer;
 use openlto_drive::Drive;
@@ -49,6 +50,8 @@ pub struct Transfer {
     pub unknown: u64,
     /// Files that aren't on the new tape.
     pub problems: Vec<Problem>,
+    /// How much room the files take that were written last, as a guess.
+    pub packed: Vec<Packed>,
 }
 
 /// Where files are between the tapes.
@@ -181,7 +184,7 @@ impl Transfer {
             rename: None,
             uuid: volume.index.uuid.clone(),
             largest: files.iter().map(|f| f.1.length).max().unwrap_or(0),
-            folders, files, all, next: 0, read: Amount::default(), written: Amount::default(), unknown: 0, problems: vec![],
+            folders, files, all, next: 0, read: Amount::default(), written: Amount::default(), unknown: 0, problems: vec![], packed: vec![],
         }
     }
 
@@ -285,6 +288,7 @@ impl Transfer {
         };
         session.get_ready()?;
         let mut unsaved = 0;
+        let mut meter = Meter::default();
         for part in &load.parts {
             if watch.stop() {
                 ended = Ended::Stopped;
@@ -293,9 +297,11 @@ impl Transfer {
             let (path, file) = &self.files[part.file];
             progress.begin(path.join("/"), file.length);
             let source = Source { times: file.times, read_only: file.read_only, xattrs: file.xattrs.clone() };
-            let mut data = Counted { from: (&mut from).take(part.bytes), progress: &mut progress, watch, stopped: false };
+            meter.begin(part.bytes);
+            let mut data = Counted { from: (&mut from).take(part.bytes), meter: &mut meter, progress: &mut progress, watch, stopped: false };
             match session.add_file(&refs(path), &source, &mut data) {
                 Ok(added) if added.bytes == part.bytes && added.sha256 == part.sha256 => {
+                    meter.end(added.id, added.bytes, path.last().map_or("", String::as_str));
                     self.written = Amount { files: self.written.files + 1, bytes: self.written.bytes + added.bytes };
                     unsaved += added.bytes;
                 }
@@ -315,6 +321,7 @@ impl Transfer {
                 unsaved = 0;
             }
         }
+        self.packed = meter.finish();
         watch.step("Finishing the tape");
         // Adding files changed the folders' dates, and backups are found by them.
         let dates: Vec<(&Vec<String>, Times)> = self.folders.iter().map(|(p, s)| (p, s.times)).collect();
@@ -404,6 +411,7 @@ impl Read for Ahead {
 /// Says how it's going, and lets a person stop in the middle of a large file.
 struct Counted<'a, R> {
     from: R,
+    meter: &'a mut Meter,
     progress: &'a mut Progress,
     watch: &'a mut dyn Watch,
     stopped: bool,
@@ -416,6 +424,7 @@ impl<R: Read> Read for Counted<'_, R> {
             return Err(std::io::Error::other("Stopped"));
         }
         let n = self.from.read(to)?;
+        self.meter.add(&to[..n]);
         self.progress.bytes += n as u64;
         self.watch.progress(self.progress);
         Ok(n)

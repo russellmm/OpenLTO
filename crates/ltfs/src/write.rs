@@ -213,6 +213,8 @@ pub struct Source {
 /// What adding a file did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Added {
+    /// The file's number on this tape. No other file ever gets the same one.
+    pub id: u64,
     pub bytes: u64,
     pub sha256: String,
     /// The tape is almost full: finish up.
@@ -405,7 +407,7 @@ impl<'w, 'd, T: Transport> Session<'w, 'd, T> {
             // Only the oldest one matters: that's the one the last index has.
             self.replaced.entry(folders.iter().map(|n| name::tidy(n)).chain([key]).collect()).or_insert(e);
         }
-        Ok(Added { bytes, sha256, room: self.room })
+        Ok(Added { id, bytes, sha256, room: self.room })
     }
 
     /// For tests: leaves a file the way programs do that store no checksums.

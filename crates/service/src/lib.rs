@@ -19,6 +19,7 @@ mod scan;
 mod previews;
 pub use previews::maker as pictures;
 mod quality;
+mod room;
 mod safe;
 pub mod schedule;
 pub mod snapshot;

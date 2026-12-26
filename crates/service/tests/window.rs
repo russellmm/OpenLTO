@@ -611,7 +611,7 @@ fn every_file_once_with_all_its_copies() {
 
     // Folders first: down from the top to the one with files in it.
     let mut f = b.files(json!({}));
-    assert_eq!(f["all"], json!({ "files": 4, "bytes": 5 + 2 + 3 + 1, "one_tape": 2, "one_tape_bytes": 5 + 1, "versions": 1, "gone": 0 }), "{f:#}");
+    assert_eq!(f["all"], json!({ "files": 4, "bytes": 5 + 2 + 3 + 1, "one_tape": 2, "one_tape_bytes": 5 + 1, "versions": 1, "gone": 0, "took": 5 + 2 + 3 + 1 }), "{f:#}");
     while f["files"].as_array().unwrap().is_empty() {
         assert_eq!((f["folders"].as_array().unwrap().len(), &f["folders"][0]["files"]), (1, &json!(4)));
         f = b.files(json!({ "folder": f["folders"][0]["id"] }));
@@ -1593,6 +1593,79 @@ fn warnings_from_the_drive_during_a_job() {
 }
 
 #[test]
+fn how_much_room_each_file_takes() {
+    let mut b = Bench::new("took");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    let put = |serial: &str| {
+        let at = b.dir.join(serial);
+        let mut d = desk.0.lock().unwrap();
+        drop(d.take());
+        d.insert(if at.exists() { Tape::open(&at).unwrap() } else { Tape::create(&at, serial, 5_000_000_000).unwrap() }).unwrap();
+    };
+    put("REAL1");
+    let service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    let mut n = 1u64;
+    let noise: Vec<u8> = (0..6_000_000).map(|_| { n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1); (n >> 56) as u8 }).collect();
+    fs::write(b.dir.join("in/photo.jpg"), &noise).unwrap();
+    fs::write(b.dir.join("in/words.txt"), "All kinds of words, again and again. ".repeat(120_000)).unwrap();
+    b.service = service;
+    b.ask("prepare_tape", json!({ "tape": "REAL1", "typed": "REAL1", "name": "Photos" }));
+    let find = |b: &Bench, text: &str| b.files(json!({ "text": text, "sort": "took", "down": true }))["files"][0].clone();
+
+    // Two thirds of it are left. The photo can't be made smaller, so all of that is the text.
+    desk.0.lock().unwrap().squeeze = 0.667;
+    let r = b.backup("REAL1", json!({ "include": [b.at("in")] }));
+    let (size, took) = (r["done"]["bytes"].as_f64().unwrap(), r["took"].as_f64().unwrap());
+    assert!(r["text"] == "Verified" && (0.6..0.7).contains(&(took / size)), "{r:#}");
+    let (photo, words) = (find(&b, "photo.jpg"), find(&b, "words.txt"));
+    assert_eq!(photo["took"], photo["size"]);
+    let share = words["took"].as_f64().unwrap() / words["size"].as_f64().unwrap();
+    assert!((0.1..0.3).contains(&share), "{words:#}");
+    let top = b.files(json!({}));
+    for all in [&top["all"], &top["folders"][0], &b.files(json!({ "folder": top["folders"][0]["id"] }))["here"], &b.files(json!({ "below": true }))] {
+        assert!((all["took"].as_f64().unwrap() - took).abs() < 1000.0, "{took} {all:#}");
+    }
+    let c = b.ask("file", json!({ "id": words["id"] }))["copies"][0].clone();
+    assert_eq!(c["took"], words["took"]);
+
+    // The next backup doesn't change what's known about these, and neither does a restart.
+    fs::write(b.dir.join("in/more.txt"), "More words. ".repeat(300_000)).unwrap();
+    assert!(b.backup("REAL1", json!({ "include": [b.at("in")] }))["took"].as_u64().unwrap() > 0);
+    let after = find(&b, "words.txt");
+    assert_eq!(after["took"], words["took"]);
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    let _ = fs::remove_file(b.dir.join("data/catalog.db"));
+    assert_eq!(find(&b, "words.txt")["took"], words["took"]);
+
+    // Without that, such as for a tape from another computer, all files count alike: this tape doesn't really compress.
+    b.service = Service::with_drive(&b.dir.join("elsewhere"), Box::new(desk.clone())).unwrap();
+    b.ask("read_tape", json!({}));
+    let (words, photo) = (find(&b, "words.txt"), find(&b, "photo.jpg"));
+    let share = |f: &Value| f["took"].as_f64().unwrap() / f["size"].as_f64().unwrap();
+    assert!((share(&words) - share(&photo)).abs() < 0.001 && share(&words) > 0.9, "{words:#} {photo:#}");
+
+    // A copy of the tape has its own.
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    put("REAL2");
+    b.ask("prepare_tape", json!({ "tape": "REAL2", "typed": "REAL2", "name": "Copy" }));
+    put("REAL1");
+    while b.ask("drive", json!({}))["state"] != "ready" {}
+    b.ask("copy_tape", json!({ "from": "REAL1", "to": "REAL2", "memory": 1_000_000_000 }));
+    while b.ask("job", json!({}))["step"] != "waiting" {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    put("REAL2");
+    let r = b.wait();
+    assert!(r["text"] == "Copied and verified" && r["took"].as_f64().unwrap() < 0.7 * r["done"]["bytes"].as_f64().unwrap(), "{r:#}");
+
+    // Practice tapes don't compress anything.
+    let tape = b.tape("Practice");
+    let r = b.backup(&tape, json!({ "include": [b.at("in")] }));
+    let words = b.files(json!({ "text": "words.txt", "tape": tape }))["files"][0].clone();
+    assert_eq!((&r["took"], &words["took"]), (&json!(null), &words["size"]));
+}
+
+#[test]
 fn removing_tapes() {
     let mut b = Bench::new("remove");
     let first = b.tape("First");
@@ -2041,9 +2114,9 @@ fn where_tapes_are_kept_and_the_list_as_a_spreadsheet() {
     assert_eq!((count, files.len(), tapes.len()), (4, 5, 2));
     assert_eq!(files[0][0], Data::String("Name".into()));
     let odd = &files[1];
-    assert_eq!((&odd[0], &odd[1], &odd[3], &odd[6]), (&Data::String("=1+1.txt".into()), &Data::String(b.at("in")), &Data::Float(1.0), &Data::String("One".into())));
-    assert_eq!(odd[7], Data::String("One: Safe, top shelf".into()));
-    assert!(matches!(odd[4], Data::DateTime(_)), "{:?}", odd[4]);
+    assert_eq!((&odd[0], &odd[1], &odd[3], &odd[4], &odd[7]), (&Data::String("=1+1.txt".into()), &Data::String(b.at("in")), &Data::Float(1.0), &Data::Float(1.0), &Data::String("One".into())));
+    assert_eq!(odd[8], Data::String("One: Safe, top shelf".into()));
+    assert!(matches!(odd[5], Data::DateTime(_)), "{:?}", odd[5]);
     assert_eq!((&tapes[1][1], &tapes[1][2]), (&Data::String("Safe, top shelf".into()), &Data::String("Copy of 2016\nSecond line".into())));
     // Only what's found, in place of the list that was there.
     let (count, files, _) = sheet(json!({ "text": "*.tmp" }), "out.xlsx");
