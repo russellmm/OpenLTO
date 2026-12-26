@@ -13,6 +13,7 @@ use openlto_ltfs::volume::order;
 use openlto_ltfs::{name, Entry, Error, File, Reader, Result, Session, Source, Time, Volume};
 use openlto_scsi::Transport;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,6 +38,8 @@ pub struct Job {
     pub web_buffer: u64,
     /// How long to keep trying while nothing at all comes through from the internet.
     pub web_patience: Duration,
+    /// Counts what was downloaded, for somebody who wants to know while the tape winds. Nothing else can be said meanwhile.
+    pub arrived: Arc<AtomicU64>,
     /// How fast the tape takes data at most, in bytes per second. If the download is quicker, it doesn't have to wait long.
     pub tape_speed: u64,
     /// The list of files is saved each time this many bytes were written, so that a lost connection costs no more than
@@ -54,7 +57,7 @@ pub struct Job {
 
 impl Default for Job {
     fn default() -> Self {
-        Job { name: "Backup".into(), buffer: 1 << 30, web_buffer: 4 << 30, web_patience: Duration::from_secs(600), tape_speed: 180_000_000, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
+        Job { name: "Backup".into(), buffer: 1 << 30, web_buffer: 4 << 30, web_patience: Duration::from_secs(600), arrived: Arc::default(), tape_speed: 180_000_000, save_every: 32_000_000_000, check: true, accept_cut_off: false, frozen: None, rename: None }
     }
 }
 
@@ -140,7 +143,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     let queue = Queue::new(files, job.buffer, job.frozen.as_deref());
     let online: Vec<_> = plan.items.iter().filter_map(|i| i.web.as_deref()).collect();
     let any_online = !online.is_empty();
-    let downloads = Downloads::new(online, plan.web.as_deref(), job.web_buffer, job.web_patience, job.tape_speed);
+    let downloads = Downloads::new(online, plan.web.as_deref(), job.web_buffer, job.web_patience, job.tape_speed).counting(&job.arrived);
     let mut progress = Progress { all_files: plan.total.files, all_bytes: plan.total.bytes, to_fetch: plan.items.iter().filter(|i| i.web.is_some()).map(|i| i.size).sum(), ..Progress::default() };
     let result = std::thread::scope(|scope| {
         for _ in 0..READERS {
@@ -153,6 +156,9 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
         let _stop = StopAtEnd(&queue, &downloads);
         // The readers fill the memory in the meantime.
         if plan.total.files > 0 {
+            watch.step("Winding the tape");
+            (progress.fetched, progress.waiting) = (any_online.then_some(0), any_online);
+            watch.progress(&progress);
             session.get_ready()?;
         }
         watch.step("Writing");
@@ -177,7 +183,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
                 }
                 continue;
             }
-            progress.now = paths::plain(&item.from).display().to_string();
+            progress.begin(paths::plain(&item.from).display().to_string(), item.size);
             let (supply, count): (&dyn Supply, _) = if item.web.is_some() { (&downloads, &mut from_web) } else { (&queue, &mut from_disk) };
             let n = *count;
             *count += 1;
@@ -435,7 +441,7 @@ pub fn check_and_look<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folde
             done.stopped = true;
             break;
         }
-        progress.now = path.join("/");
+        progress.begin(path.join("/"), file.length);
         let after = progress.bytes + file.length;
         if file.link.is_none() {
             let looks = eyes.begin(&progress.now, file.length);

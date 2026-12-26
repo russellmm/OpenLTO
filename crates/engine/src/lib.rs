@@ -37,7 +37,10 @@ pub struct Progress {
     pub all_bytes: u64,
     /// How full the memory between the disk and the tape is, from 0 to 1. Near zero, the disk can't keep up.
     pub buffer: f32,
+    /// The file it's at, how large that is, and how much was done before it.
     pub now: String,
+    pub now_size: u64,
+    pub(crate) now_from: u64,
     /// Seconds, when a restore knows better than the speed can tell.
     pub left: Option<f64>,
     /// Bytes downloaded so far, for files from the internet.
@@ -47,6 +50,17 @@ pub struct Progress {
     /// The tape waits for the internet.
     pub waiting: bool,
     pub(crate) pace: pace::Pace,
+}
+
+impl Progress {
+    pub(crate) fn begin(&mut self, name: String, size: u64) {
+        (self.now, self.now_size, self.now_from) = (name, size, self.bytes);
+    }
+
+    /// How much of the file it's at is done.
+    pub fn now_done(&self) -> u64 {
+        self.bytes.saturating_sub(self.now_from).min(self.now_size)
+    }
 }
 
 /// Whoever is watching.

@@ -212,7 +212,7 @@ impl Transfer {
             if used > 0 && used + file.length > most {
                 break;
             }
-            progress.now = path.join("/");
+            progress.begin(path.join("/"), file.length);
             let after = progress.bytes + file.length;
             let mut wrong = |what: String| self.problems.push(Problem { path: PathBuf::from(path.join("/")), what });
             let mut whole = false;
@@ -291,7 +291,7 @@ impl Transfer {
                 break;
             }
             let (path, file) = &self.files[part.file];
-            progress.now = path.join("/");
+            progress.begin(path.join("/"), file.length);
             let source = Source { times: file.times, read_only: file.read_only, xattrs: file.xattrs.clone() };
             let mut data = Counted { from: (&mut from).take(part.bytes), progress: &mut progress, watch, stopped: false };
             match session.add_file(&refs(path), &source, &mut data) {

@@ -83,11 +83,24 @@ impl Bench {
         self.wait()
     }
 
+    /// Until a job has seen the tape it asked for. On a busy computer, it may be asking for the next one already.
+    fn until_it_goes_on(&self, need: &Value) {
+        let begun = Instant::now();
+        loop {
+            let now = self.ask("job", json!({}));
+            if now["step"] != "waiting" || now["need"]["tape"] != need["tape"] || now["need"]["role"] != need["role"] {
+                return;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(60), "it doesn't see the tape");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// The newest line in the history, once nothing is going on.
     fn wait(&self) -> Value {
         let begun = Instant::now();
         while self.service.busy() {
-            assert!(begun.elapsed() < Duration::from_secs(30), "it never ends");
+            assert!(begun.elapsed() < Duration::from_secs(120), "it never ends");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(self.ask("job", json!({})).is_null());
@@ -571,7 +584,7 @@ impl Bench {
             if f["busy"] == false {
                 return f;
             }
-            assert!(begun.elapsed() < Duration::from_secs(30), "it never ends");
+            assert!(begun.elapsed() < Duration::from_secs(120), "it never ends");
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -1041,9 +1054,7 @@ fn copying_a_tape() {
                 assert!(said.contains("using that tape"), "{said}");
             }
             put(need["tape"].as_str().unwrap());
-            while b.ask("job", json!({}))["step"] == "waiting" {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            b.until_it_goes_on(&need);
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -1102,9 +1113,7 @@ fn copying_a_tape() {
             if j["step"] == "waiting" {
                 asked += 1;
                 put(j["need"]["tape"].as_str().unwrap());
-                while b.ask("job", json!({}))["step"] == "waiting" {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                b.until_it_goes_on(&j["need"]);
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1570,12 +1579,11 @@ fn checking_several_tapes_later() {
     let backup = |name: &str, tape: &str, next: &str, check: bool| {
         b.ask("backup", json!({ "name": name, "wanted": { "include": [b.at("in")] }, "tape": tape, "check": check }));
         while b.service.busy() {
-            if b.ask("job", json!({}))["step"] == "waiting" {
+            let j = b.ask("job", json!({}));
+            if j["step"] == "waiting" {
                 put(next);
                 b.ask("next_tape", json!({ "tape": next }));
-                while b.ask("job", json!({}))["step"] == "waiting" {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                b.until_it_goes_on(&j["need"]);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1730,11 +1738,10 @@ fn renaming_a_tape() {
     // A copy writes the new name, too.
     b.ask("copy_tape", json!({ "from": "REAL1", "to": "REAL2", "memory": 100_000_000 }));
     while b.service.busy() {
-        if b.ask("job", json!({}))["step"] == "waiting" {
+        let j = b.ask("job", json!({}));
+        if j["step"] == "waiting" {
             put("REAL2");
-            while b.ask("job", json!({}))["step"] == "waiting" {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            b.until_it_goes_on(&j["need"]);
         }
         std::thread::sleep(Duration::from_millis(2));
     }

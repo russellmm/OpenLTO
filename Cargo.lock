@@ -2438,7 +2438,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "openlto-app"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "openlto-service",
  "serde_json",
@@ -2451,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-bridge"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "openlto-drive",
  "openlto-ltfs",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-cli"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "openlto-bridge",
@@ -2475,14 +2475,14 @@ dependencies = [
 
 [[package]]
 name = "openlto-drive"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "openlto-scsi",
 ]
 
 [[package]]
 name = "openlto-engine"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "md-5",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-ltfs"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-scsi"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2519,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-service"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "openlto-web"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "openlto-engine",
  "openlto-ltfs",

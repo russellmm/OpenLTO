@@ -172,14 +172,20 @@ pub struct Downloads<'a> {
     state: Mutex<State>,
     news: Condvar,
     /// Bytes that arrived so far.
-    fetched: AtomicU64,
+    fetched: Arc<AtomicU64>,
 }
 
 impl<'a> Downloads<'a> {
     pub fn new(files: Vec<&'a WebFile>, web: Option<&'a dyn Web>, limit: u64, patience: Duration, tape: u64) -> Self {
         let state = State { file: 0, at: 0, redo: VecDeque::new(), current: 0, room: 0, ready: 0, kept: 0, dry: true, early: false, trust: true, active: 0, crowded: 0, slots: BTreeMap::new(), good: Instant::now(), dead: None, stopped: false };
         let all = files.iter().map(|f| f.size).sum();
-        Downloads { files, web, limit: limit.max(1), part: PART.min(limit / CONNECTIONS as u64).max(1), patience, tape: tape as f64, span: SPAN, all, state: Mutex::new(state), news: Condvar::new(), fetched: AtomicU64::new(0) }
+        Downloads { files, web, limit: limit.max(1), part: PART.min(limit / CONNECTIONS as u64).max(1), patience, tape: tape as f64, span: SPAN, all, state: Mutex::new(state), news: Condvar::new(), fetched: Arc::default() }
+    }
+
+    /// Counts what arrives there.
+    pub fn counting(mut self, arrived: &Arc<AtomicU64>) -> Self {
+        self.fetched = arrived.clone();
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

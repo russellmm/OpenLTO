@@ -30,7 +30,7 @@ pub struct Now {
     pub kind: String,
     pub name: String,
     pub tape_name: String,
-    /// getting-ready, looking, writing, saving, finishing, checking, listing, restoring, ejecting or waiting. For a test of
+    /// getting-ready, looking, winding, writing, saving, finishing, checking, listing, restoring, ejecting or waiting. For a test of
     /// the drive also erasing, basics or jumping.
     pub step: String,
     pub done: Amounts,
@@ -41,7 +41,10 @@ pub struct Now {
     pub buffer: f32,
     /// For files from the internet.
     pub download: Option<Download>,
+    /// The file it's at, how large that is, and how much of it is done.
     pub file: String,
+    pub file_size: u64,
+    pub file_done: u64,
     pub started: i64,
     pub stopping: bool,
     /// Whether a check follows the writing.
@@ -102,6 +105,8 @@ pub struct Running {
     /// Somebody does something with a tape while it waits.
     hands: AtomicBool,
     given: Mutex<Option<String>>,
+    /// What a backup has downloaded, and since when the tape winds. The drive does nothing else then, so the backup can't say.
+    arrived: Mutex<(Option<Instant>, Arc<AtomicU64>)>,
     /// The tapes that belong to what's going on now.
     tapes: Mutex<Vec<String>>,
 }
@@ -158,9 +163,21 @@ impl Running {
         self.waiting.load(Ordering::SeqCst).then_some(b)
     }
 
+    /// The same for a person. The job looks for its tape every few seconds, and they shouldn't be turned away because of that.
+    fn between_soon(self: &Arc<Self>) -> Option<Between> {
+        let begun = Instant::now();
+        loop {
+            let b = self.between();
+            if b.is_some() || !self.waiting.load(Ordering::SeqCst) || begun.elapsed() > Duration::from_secs(5) {
+                return b;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// For the things a person does with tapes. They're also possible while a job waits for one.
     pub fn hands(self: &Arc<Self>) -> Answer<(Option<Between>, Option<Alone>)> {
-        match self.between() {
+        match self.between_soon() {
             Some(b) => Ok((Some(b), None)),
             None => Ok((None, Some(self.alone()?))),
         }
@@ -189,7 +206,14 @@ impl Running {
     }
 
     pub fn now(&self) -> Option<Now> {
-        lock(&self.now).clone().map(|n| Now { stopping: self.stop.load(Ordering::SeqCst), ..n })
+        let mut n = lock(&self.now).clone()?;
+        n.stopping = self.stop.load(Ordering::SeqCst);
+        if let Some(d) = n.download.as_mut().filter(|_| n.step == "winding") {
+            let (since, arrived) = lock(&self.arrived).clone();
+            d.done = arrived.load(Ordering::Relaxed).min(d.all);
+            d.speed = since.map(|s| s.elapsed().as_secs_f64()).filter(|s| *s >= 2.0).map(|s| d.done as f64 / s);
+        }
+        Some(n)
     }
 
     /// How warm the real drive is, if something is using it that asks.
@@ -374,6 +398,7 @@ impl Watch for Reporter {
         self.last = Instant::now().checked_sub(Self::EVERY).unwrap_or(self.last);
         self.checking = what == "Checking" && matches!(self.record.kind.as_str(), "backup" | "copy");
         let step = match what {
+            "Winding the tape" => "winding",
             "Writing" => "writing",
             "Saving the list of files" => "saving",
             "Finishing the tape" => "finishing",
@@ -384,11 +409,15 @@ impl Watch for Reporter {
             "Copying to the tape" => "copying",
             _ => "getting-ready",
         };
+        if step == "winding" {
+            lock(&self.running.arrived).0 = Some(Instant::now());
+        }
         self.change(|n| {
             if step == "checking" {
                 n.done = Amounts::default();
             }
             (n.step, n.speed, n.seconds_left, n.download) = (step.into(), None, None, None);
+            (n.file, n.file_size, n.file_done) = Default::default();
         });
     }
 
@@ -430,6 +459,7 @@ impl Watch for Reporter {
             _ => left,
         };
         self.change(|n| (n.done, n.all, n.speed, n.seconds_left, n.buffer, n.download, n.file, n.reel) = (done, all, speed, left, p.buffer, download, p.now.clone(), Some(reel)));
+        self.change(|n| (n.file_size, n.file_done) = (p.now_size, p.now_done()));
     }
 
     fn stop(&self) -> bool {
@@ -615,7 +645,9 @@ impl Backup {
             }
             watch.wind(library.fill(tape), needs / known.capacity.max(1) as f64, plan.total.bytes);
             // Gone again when this part of the backup is.
-            let job = Job { accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), web_buffer: library.online.memory(), tape_speed: tape_speed(known.capacity), ..self.job.clone() };
+            let arrived = Arc::<AtomicU64>::default();
+            lock(&watch.running.arrived).1 = arrived.clone();
+            let job = Job { arrived, accept_cut_off: known.cut_off, frozen: library.snapshots(), rename: known.new_name(), web_buffer: library.online.memory(), tape_speed: tape_speed(known.capacity), ..self.job.clone() };
             let before = counted(&known, &mut drive);
             let out = {
                 let (mut w, _) = Writer::begin(&mut drive, tape).map_err(say)?;
@@ -836,7 +868,7 @@ impl Backup {
 /// Gives the tape that a waiting backup goes on with, or tells a waiting restore that its tape is [`LOST`].
 pub fn go_on(running: &Arc<Running>, library: &Library, tape: &str) -> Answer<()> {
     let need = lock(&running.now).as_ref().and_then(|n| n.need.clone()).filter(|n| n.another || tape == LOST);
-    let (Some(need), Some(_hands)) = (need, running.between()) else { return Err("OpenLTO isn't waiting for a tape right now.".into()) };
+    let (Some(need), Some(_hands)) = (need, running.between_soon()) else { return Err("OpenLTO isn't waiting for a tape right now.".into()) };
     if !need.another {
         *lock(&running.given) = Some(tape.into());
         return Ok(());
@@ -1082,6 +1114,40 @@ mod tests {
         for (n, s) in [(0, "0 files"), (1, "1 file"), (999, "999 files"), (1000, "1,000 files"), (1_234_567, "1,234,567 files")] {
             assert_eq!(super::files(n), s);
         }
+    }
+
+    #[test]
+    fn a_click_while_the_job_looks_for_its_tape() {
+        use std::sync::atomic::Ordering;
+        let r = std::sync::Arc::new(super::Running::default());
+        assert!(r.between_soon().is_none(), "nothing waits");
+        r.waiting.store(true, Ordering::SeqCst);
+        let look = r.between().unwrap();
+        let click = std::thread::spawn({ let r = r.clone(); move || r.between_soon().is_some() });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!click.is_finished() && r.between().is_none());
+        drop(look);
+        assert!(click.join().unwrap());
+        // It got a tape in the meantime, so there's nothing to wait for anymore.
+        let _look = r.between().unwrap();
+        r.waiting.store(false, Ordering::SeqCst);
+        assert!(r.between_soon().is_none());
+    }
+
+    #[test]
+    fn the_download_while_the_tape_winds() {
+        use std::sync::atomic::Ordering;
+        let r = super::Running::default();
+        let now = |step: &str| super::Now { step: step.into(), download: Some(super::Download { all: 100, waiting: true, ..Default::default() }), ..Default::default() };
+        let begun = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(4)).unwrap();
+        super::lock(&r.arrived).0 = Some(begun);
+        super::lock(&r.arrived).1.store(40, Ordering::Relaxed);
+        *super::lock(&r.now) = Some(now("winding"));
+        let d = r.now().unwrap().download.unwrap();
+        assert!(d.done == 40 && (8.0..=10.0).contains(&d.speed.unwrap()));
+        // After that, the backup says it by itself again.
+        *super::lock(&r.now) = Some(now("writing"));
+        assert_eq!(r.now().unwrap().download.unwrap().done, 0);
     }
 
     #[test]

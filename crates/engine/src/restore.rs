@@ -239,7 +239,7 @@ impl Fetch {
                 done.stopped = true;
                 break;
             }
-            progress.now = wanted.path.join("/");
+            progress.begin(wanted.path.join("/"), file.length);
             if far {
                 progress.pace.wind(Instant::now());
             }

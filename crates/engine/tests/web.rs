@@ -276,6 +276,37 @@ fn a_connection_that_is_lost() {
     assert!(o.problems[0].what.contains("The connection was lost: no answer"));
 }
 
+/// Writes down the steps, and the files as they come.
+#[derive(Default)]
+struct Notes(Vec<String>, Vec<(String, u64, u64)>, Option<Option<u64>>);
+impl Watch for Notes {
+    fn step(&mut self, what: &str) {
+        self.0.push(what.into());
+    }
+    fn progress(&mut self, p: &Progress) {
+        if self.0.last().is_some_and(|s| s == "Winding the tape") {
+            self.2 = Some(p.fetched);
+        } else if !p.now.is_empty() {
+            self.1.push((p.now.clone(), p.now_done(), p.now_size));
+        }
+    }
+}
+
+#[test]
+fn what_it_says_on_the_way() {
+    let mut b = Bench::new("says", model(Hub::default()));
+    let p = b.plan(&["org/model"], &[]);
+    let mut n = Notes::default();
+    b.run(&p, 200_000, &mut n);
+    assert_eq!(n.0[..3], ["Getting the tape ready", "Winding the tape", "Writing"]);
+    assert_eq!(n.2, Some(Some(0)), "there's something to download");
+    assert!(n.1.iter().all(|(_, done, size)| done <= size));
+    let of = |end: &str| n.1.iter().filter(|f| f.0.ends_with(end)).map(|f| (f.1, f.2)).collect::<Vec<_>>();
+    // Once on its way to the tape, and once when it's read back.
+    let large = of("original/weights.bin");
+    assert!(large.iter().filter(|f| f.0 == 900_000).count() >= 2 && large.iter().any(|f| f.0 > 0 && f.0 < 900_000) && large.iter().all(|f| f.1 == 900_000), "{large:?}");
+}
+
 /// Stops after a moment, whatever is going on.
 struct Impatient(std::time::Instant, bool);
 impl Watch for Impatient {
