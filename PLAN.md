@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-26, version 1.3.1, on Windows still 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, small backups, checks and restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -142,7 +142,8 @@ Tests with a real drive and real tapes:
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
-- [ ] The real drive under Linux, started directly and not in WSL. The same tape should work on both systems.
+- [x] The real drive under Linux, started directly and not in WSL (2026-12-26, 1 GB with each block size).
+- [ ] The same tape on both systems, and a long job under Linux.
 - [ ] Schedules with a real tape, and open files with Lightroom.
 
 ## The drive OpenLTO is built with
@@ -189,7 +190,7 @@ These are requirements, each with its own automatic test.
 | Part | Choice | Why |
 |---|---|---|
 | Interface | Tauri v2 with plain HTML, CSS and JavaScript | One interface for both systems |
-| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights |
+| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights. For blocks of 512 KB in Linux behind Thunderbolt, a second copy with root's rights passes on blocks and nothing else, while a job needs it (1.3.1) |
 | Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
