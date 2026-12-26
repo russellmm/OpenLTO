@@ -199,8 +199,7 @@ impl<T: Transport> Drive<T> {
 
     /// Warnings the drive has raised. Uses the page that leaves them in place, not the one that clears them.
     pub fn alerts(&mut self) -> Result<Vec<Alert>> {
-        let flags = self.log(0x12)?.number(0).ok_or(Error::BadReply("the warnings are missing"))?;
-        Ok((1..=64).filter(|n| flags >> (64 - n) & 1 == 1).map(Alert).collect())
+        self.log(0x12)?.alerts().ok_or(Error::BadReply("the warnings are missing"))
     }
 
     /// The number on the chip that goes up when something is written. It's asked for by its own name, because that's what

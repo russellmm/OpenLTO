@@ -7,11 +7,12 @@ use crate::library::{NOT_ALL_COMPARED, CHECK_STOPPED, NOTHING_NEW_NOT_VERIFIED, 
 use crate::health::{Point, Whole};
 use crate::catalog::Catalog;
 use crate::previews::{FromTape, Previews};
-use crate::real::AnyDrive;
+use crate::real::{warning, AnyDrive};
 use crate::{lock, say, Answer};
 use openlto_drive::health::{self, Counters};
-use openlto_drive::heat::{Tell, TOO_HOT};
+use openlto_drive::heat::{Heard, Tell, COLD, TOO_HOT};
 use openlto_drive::tape::Writer;
+use openlto_drive::Alert;
 use openlto_engine::backup::{Checked, End, Job};
 use openlto_engine::choose::Amount;
 use openlto_engine::uranium::open_any;
@@ -55,6 +56,8 @@ pub struct Now {
     pub need: Option<Need>,
     /// Which copy of a backup this is, if it's made twice: 1 or 2.
     pub copy: u8,
+    /// What the drive has warned about since the job began, the way the window shows it.
+    pub warnings: Vec<serde_json::Value>,
     /// The tapes it's known to need from the start, besides the first one.
     #[serde(skip)]
     pub tapes: Vec<String>,
@@ -100,6 +103,7 @@ pub struct Running {
     hottest: AtomicU64,
     /// It was stopped because the drive got too hot.
     hot: AtomicBool,
+    warned: Mutex<Warned>,
     /// It waits for a tape, and doesn't use any.
     waiting: AtomicBool,
     /// Somebody does something with a tape while it waits.
@@ -109,6 +113,15 @@ pub struct Running {
     arrived: Mutex<(Option<Instant>, Arc<AtomicU64>)>,
     /// The tapes that belong to what's going on now.
     tapes: Mutex<Vec<String>>,
+}
+
+/// The drive's warnings.
+#[derive(Default)]
+struct Warned {
+    /// The ones it had at the last look, and for which tape. It keeps them after a job, and they aren't news to the next one.
+    last: (String, Vec<Alert>),
+    /// New ones since the job began, and with which tape.
+    new: Vec<(String, Alert)>,
 }
 
 /// Said when something else can't start yet.
@@ -151,6 +164,7 @@ impl Running {
         self.hot.store(false, Ordering::SeqCst);
         self.degrees.store(0, Ordering::SeqCst);
         self.hottest.store(0, Ordering::SeqCst);
+        lock(&self.warned).new.clear();
         Ok(Alone(self.clone()))
     }
 
@@ -221,18 +235,61 @@ impl Running {
         Some(self.degrees.load(Ordering::SeqCst)).filter(|d| *d > 0)
     }
 
-    fn feel(&self, degrees: u64) {
-        self.degrees.store(degrees, Ordering::SeqCst);
-        self.hottest.fetch_max(degrees, Ordering::SeqCst);
+    /// What the drive says while it works with this tape.
+    fn hear(&self, tape: &str, heard: Heard) {
+        match heard {
+            Heard::Degrees(degrees) => {
+                self.degrees.store(degrees, Ordering::SeqCst);
+                self.hottest.fetch_max(degrees, Ordering::SeqCst);
+                if degrees >= TOO_HOT {
+                    self.too_hot();
+                }
+            }
+            Heard::Alerts(alerts) => {
+                // It knows better than OpenLTO when it's too hot.
+                if alerts.contains(&Alert(Alert::TEMPERATURE)) && self.degrees().is_none_or(|d| d >= COLD) {
+                    self.too_hot();
+                }
+                self.warned(tape, alerts);
+            }
+        }
+    }
+
+    fn too_hot(&self) {
         // Somebody who already stopped it isn't told that it was the heat.
-        if degrees >= TOO_HOT && !self.stop.swap(true, Ordering::SeqCst) {
+        if !self.stop.swap(true, Ordering::SeqCst) {
             self.hot.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn warned(&self, tape: &str, alerts: Vec<Alert>) {
+        let mut w = lock(&self.warned);
+        let same = w.last.0 == tape;
+        for a in alerts.iter().copied().filter(|a| a.worth_keeping()) {
+            let old = w.last.1.contains(&a) && (same || !a.with_tape());
+            if !old && !w.new.iter().any(|(t, n)| *n == a && (t == tape || !a.with_tape())) {
+                w.new.push((tape.into(), a));
+            }
+        }
+        w.last = (tape.into(), alerts);
+        let new = unique(w.new.iter().map(|(_, a)| *a));
+        drop(w);
+        if let Some(n) = lock(&self.now).as_mut() {
+            n.warnings = new.into_iter().map(warning).collect();
         }
     }
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }
+}
+
+/// Each one once, in order.
+fn unique(alerts: impl Iterator<Item = Alert>) -> Vec<Alert> {
+    let mut all: Vec<Alert> = alerts.collect();
+    all.sort_by_key(|a| a.0);
+    all.dedup();
+    all
 }
 
 /// Passes on how it's going, but not for every half a megabyte.
@@ -282,6 +339,8 @@ impl Reporter {
         record.unproven = end.unproven;
         record.unknown = end.unknown;
         record.frozen = end.frozen;
+        // A test says it by itself.
+        record.alerts = if end.tested.is_some() { vec![] } else { unique(lock(&self.running.warned).new.iter().map(|(_, a)| *a)).iter().map(|a| a.0).collect() };
         record.tested = end.tested;
         record.problem_count = end.problems.len();
         record.problems = end.problems.into_iter().take(MOST_PROBLEMS).map(|p| Trouble { path: p.path.display().to_string(), what: say(p.what) }).collect();
@@ -292,6 +351,7 @@ impl Reporter {
     /// Begins with the second copy of a backup. It has a record of its own.
     fn second_copy(&mut self, tape: &KnownTape) {
         self.running.hottest.store(0, Ordering::SeqCst);
+        lock(&self.running.warned).new.clear();
         let first = &self.record;
         let mut record = Record { kind: first.kind.clone(), name: first.name.clone(), pass: first.pass, tape: tape.serial.clone(), tape_name: tape.name.clone(), started: now(), result: "run".into(), text: "Running".into(), ..Record::default() };
         record.id = self.library.record(record.clone());
@@ -373,14 +433,20 @@ impl Reporter {
             return;
         }
         if let Some(w) = health::since(drive, before) {
-            self.library.keep_health(&tape.serial, Point::new(&self.record, &w, wrote, read, self.running.hottest.load(Ordering::SeqCst), whole));
+            if let Ok(a) = drive.alerts() {
+                self.running.hear(&tape.serial, Heard::Alerts(a));
+            }
+            let alerts = unique(lock(&self.running.warned).new.iter().filter(|(t, a)| *t == tape.serial && a.with_tape()).map(|(_, a)| *a));
+            let mut p = Point::new(&self.record, &w, wrote, read, self.running.hottest.load(Ordering::SeqCst), whole);
+            p.alerts = alerts.iter().map(|a| a.0).collect();
+            self.library.keep_health(&tape.serial, p);
         }
     }
 
-    /// For the drive: hears its temperature, and ends the job cleanly if it's too hot.
-    fn thermometer(&self) -> Tell {
-        let running = self.running.clone();
-        Box::new(move |degrees| running.feel(degrees))
+    /// For the drive with this tape: hears its temperature and its warnings, and ends the job cleanly if it's too hot.
+    fn listener(&self, tape: &str) -> Tell {
+        let (running, tape) = (self.running.clone(), tape.to_string());
+        Box::new(move |heard| running.hear(&tape, heard))
     }
 
     fn change(&self, f: impl FnOnce(&mut Now)) {
@@ -635,7 +701,7 @@ impl Backup {
             if stop() {
                 return Ok(Part::Stopped);
             }
-            let mut drive = library.insert_for_job(tape, watch.thermometer())?;
+            let mut drive = library.insert_for_job(tape, watch.listener(tape))?;
             watch.in_drive = known.real;
             let known = library.freshen(tape, &mut drive)?;
             let needs = plan.total.bytes as f64 * share;
@@ -911,7 +977,7 @@ pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, sights:
     let first = Now { kind: "check".into(), name: known.name.clone(), tape_name: known.name.clone(), step: "getting-ready".into(), ..Now::default() };
     let serial = tape.to_string();
     begin(alone, running, library, first, tape.into(), move |library, watch| {
-        let mut drive = library.insert_for_job(&serial, watch.thermometer())?;
+        let mut drive = library.insert_for_job(&serial, watch.listener(&serial))?;
         let volume = open_any(&mut drive).map_err(say)?;
         watch.wind(0.0, library.fill(&serial), crate::library::size_of(&volume.index.root).bytes);
         let before = counted(&known, &mut drive);
@@ -1026,7 +1092,7 @@ pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(Strin
             if tapes.len() > 1 {
                 watch.turn_to(&known);
             }
-            let mut drive = library.insert_for_job(tape, watch.thermometer())?;
+            let mut drive = library.insert_for_job(tape, watch.listener(tape))?;
             let volume = open_any(&mut drive).map_err(say)?;
             if volume.index.uuid != *uuid {
                 return Err(format!("Another program erased \"{}\", so these files aren't on it anymore.", known.name));
@@ -1132,6 +1198,39 @@ mod tests {
         let _look = r.between().unwrap();
         r.waiting.store(false, Ordering::SeqCst);
         assert!(r.between_soon().is_none());
+    }
+
+    #[test]
+    fn which_warnings_are_news() {
+        use openlto_drive::{heat::Heard, Alert};
+        let r = std::sync::Arc::new(super::Running::default());
+        let new = |r: &super::Running| super::lock(&r.warned).new.iter().map(|(t, a)| (t.clone(), a.0)).collect::<Vec<_>>();
+        let is = |all: &[(&str, u8)]| all.iter().map(|(t, n)| (t.to_string(), *n)).collect::<Vec<_>>();
+        let say = |tape: &str, flags: &[u8]| r.hear(tape, Heard::Alerts(flags.iter().map(|n| Alert(*n)).collect()));
+        let job = r.alone().unwrap();
+        say("A", &[11, 21]);
+        say("A", &[2, 9, 21, 49]);
+        say("A", &[21]);
+        say("A", &[2, 21]);
+        assert_eq!(new(&r), is(&[("A", 21), ("A", 2)]), "each one once, and nothing that's normal");
+        drop(job);
+        // The drive still has them, but they were from before.
+        let job = r.alone().unwrap();
+        say("A", &[2, 21]);
+        assert!(new(&r).is_empty());
+        // The same about another tape is news, and that the drive wants to be cleaned isn't.
+        say("B", &[2, 21]);
+        say("A", &[2, 21]);
+        assert_eq!(new(&r), is(&[("B", 2), ("A", 2)]));
+        assert!(!r.stop.load(std::sync::atomic::Ordering::SeqCst));
+        drop(job);
+
+        for (degrees, stops) in [(None, true), (Some(50), true), (Some(8), false)] {
+            let _job = r.alone().unwrap();
+            degrees.into_iter().for_each(|d| r.hear("A", Heard::Degrees(d)));
+            say("A", &[36]);
+            assert_eq!([&r.stop, &r.hot].map(|b| b.load(std::sync::atomic::Ordering::SeqCst)), [stops; 2], "{degrees:?}");
+        }
     }
 
     #[test]

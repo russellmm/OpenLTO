@@ -1,6 +1,6 @@
 //! Log pages: numbered values the drive keeps about itself and the loaded tape.
 
-use crate::big_endian;
+use crate::{big_endian, Alert};
 use openlto_scsi::{text, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,12 @@ impl LogPage {
         }
     }
 
+    /// From the page with the warnings: one bit for each, the first one in front.
+    pub fn alerts(&self) -> Option<Vec<Alert>> {
+        let flags = u64::from_be_bytes(self.get(0)?.try_into().ok()?);
+        Some((1..=64).filter(|n| flags >> (64 - n) & 1 == 1).map(Alert).collect())
+    }
+
     pub fn text(&self, code: u16) -> Option<String> {
         self.get(code).map(text).filter(|s| !s.is_empty())
     }
@@ -69,6 +75,14 @@ mod tests {
         let page = |t: u8| LogPage::parse(0x0D, &[0x0D, 0, 0, 6, 0, 0, 3, 2, 0, t]).unwrap().degrees();
         assert_eq!((page(44), page(0xFF)), (Some(44), None));
         assert_eq!(LogPage::parse(0x0D, &[0x0D, 0, 0, 0]).unwrap().degrees(), None);
+    }
+
+    #[test]
+    fn alerts() {
+        let page = |flags: &[u8]| LogPage::parse(0x12, &[&[0x12, 0, 0, 4 + flags.len() as u8, 0, 0, 3, flags.len() as u8], flags].concat()).unwrap().alerts();
+        assert_eq!(page(&[0; 8]), Some(vec![]));
+        assert_eq!(page(&[0x80, 0, 0, 0, 0x10, 0, 0, 1]), Some(vec![Alert(1), Alert(36), Alert(64)]));
+        assert_eq!(page(&[0; 4]), None);
     }
 
     #[test]

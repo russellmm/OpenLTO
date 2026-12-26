@@ -71,16 +71,20 @@ fn note(list: &Notes, change: impl FnOnce(&mut Vec<String>)) {
     list.write(&ids);
 }
 
-/// Removes what a crash left behind. Only the ones OpenLTO made: others, such as Windows' restore points, aren't its business.
-pub fn clean_up(folder: &Path) {
+/// Finds what a crash left behind, and gives back what removes it, which can take a while. Only the ones OpenLTO made: others,
+/// such as Windows' restore points, aren't its business.
+pub fn left_behind(folder: &Path) -> impl FnOnce() + Send + 'static {
     let list = Notes::new(folder, "snapshots");
     // Any program could have put a restore point in this one, for OpenLTO to delete.
     if let Some(old) = list.file() {
         let _ = std::fs::remove_file(old);
     }
-    for id in list.read() {
-        if system::remove(&id).is_ok() {
-            note(&list, |ids| ids.retain(|i| *i != id));
+    let left = list.read();
+    move || {
+        for id in left {
+            if system::remove(&id).is_ok() {
+                note(&list, |ids| ids.retain(|i| *i != id));
+            }
         }
     }
 }

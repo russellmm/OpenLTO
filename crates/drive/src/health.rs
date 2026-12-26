@@ -32,6 +32,8 @@ pub struct Wear {
     pub loads: Option<u64>,
     pub written_mb: Option<u64>,
     pub read_mb: Option<u64>,
+    /// The tape was too hot in a drive at some point.
+    pub was_too_hot: Option<bool>,
 }
 
 pub fn counters<T: Transport>(d: &mut Drive<T>) -> Counters {
@@ -64,5 +66,6 @@ pub fn since<T: Transport>(d: &mut Drive<T>, before: &Counters) -> Option<Wear> 
         loads: chip.loads,
         written_mb: chip.written_mb,
         read_mb: chip.read_mb,
+        was_too_hot: now.tape.as_ref().and_then(|t| t.number(0x82)).map(|n| n != 0),
     })
 }

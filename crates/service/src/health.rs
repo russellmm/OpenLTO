@@ -2,7 +2,9 @@
 
 use crate::library::{now, KnownTape, Library, Record, Tested};
 use crate::quality::{grade, too_often, Grade, PIECES};
+use crate::real::warning;
 use openlto_drive::health::Wear;
+use openlto_drive::Alert;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -28,10 +30,14 @@ pub struct Point {
     /// Data that couldn't be written or read at all.
     pub failed: Option<u64>,
     pub hottest: u64,
+    /// What the drive warned about, by number, if it was about the tape.
+    pub alerts: Vec<u8>,
     // From the tape's chip, over its whole life.
     pub loads: Option<u64>,
     pub life_written: Option<u64>,
     pub life_read: Option<u64>,
+    /// It was too hot in a drive at some point.
+    pub was_too_hot: Option<bool>,
     /// Everything on the tape was read back.
     pub whole: bool,
     /// And all of it matched its checksums. Another program may not have stored any.
@@ -88,6 +94,8 @@ impl Point {
             corrections: w.corrections,
             failed: w.failed,
             hottest,
+            alerts: vec![],
+            was_too_hot: w.was_too_hot,
             loads: w.loads,
             life_written: w.written_mb.map(|n| n << 20),
             life_read: w.read_mb.map(|n| n << 20),
@@ -254,7 +262,11 @@ fn together(a: &Point, b: &Point) -> Point {
         (Some(x), Some(y)) if n + m > 0 => Some((x * n as f64 + y * m as f64) / (n + m) as f64),
         _ => x.or(y),
     };
+    let mut alerts = [&a.alerts[..], &b.alerts].concat();
+    alerts.sort_unstable();
+    alerts.dedup();
     Point {
+        alerts,
         wrote: a.wrote + b.wrote,
         read: a.read + b.read,
         twice: mean(a.twice, a.wrote, b.twice, b.wrote),
@@ -293,6 +305,14 @@ fn notes(tape: &KnownTape, points: &[Point], first: Option<i64>, months: u32, to
     if let Some(p) = points.iter().rev().take(5).find(|p| p.failed.is_some_and(|n| n > 0)) {
         notes.push(json!({ "kind": "failed", "when": p.when }));
     }
+    // Since everything on it was last read, so that it's gone after somebody has done that. Failures are said above.
+    let since = points.iter().rposition(|p| p.whole).unwrap_or(0).max(points.len().saturating_sub(5));
+    let said = |n: &u8| !(matches!(n, 3 | 5 | 6) && notes.iter().any(|n| n["kind"] == "failed"));
+    let warned: Vec<Value> = points[since..].iter().rev().filter_map(|p| {
+        let alerts: Vec<u8> = p.alerts.iter().copied().filter(said).collect();
+        (!alerts.is_empty()).then(|| json!({ "kind": "alerts", "when": p.when, "alerts": alerts }))
+    }).take(1).collect();
+    notes.extend(warned);
     // Compared with what's usual for this tape, and only with enough data to tell.
     let usual = |of: &dyn Fn(&Point) -> Option<f64>| {
         let mut all: Vec<f64> = points.iter().filter_map(of).collect();
@@ -318,6 +338,12 @@ fn unread_since(tape: &KnownTape, points: &[Point], first: Option<i64>) -> Optio
     }
     let whole = points.iter().rev().find(|p| p.whole).map(|p| p.when);
     whole.max(first.or(tape.written))
+}
+
+/// The drive's warnings in the history, by their numbers.
+pub fn warnings(library: &Library) -> BTreeMap<u8, Value> {
+    let (points, records) = (library.health(), library.activity());
+    points.values().flatten().flat_map(|p| &p.alerts).chain(records.iter().flat_map(|r| &r.alerts)).map(|n| (*n, warning(Alert(*n)))).collect()
 }
 
 /// Every real tape on the list, and any others OpenLTO has used before, such as for a test.
@@ -356,6 +382,12 @@ mod tests {
         let small = Point { wrote: 5_000_000_000, read: 0, ..p(3, 0.5, 900.0) };
         assert!(kinds(&[p(1, 0.02, 188.0), small], 12, 2000).is_empty(), "too little to tell");
         assert_eq!(kinds(&[Point { failed: Some(1), ..Point::default() }], 12, 2000), ["failed"]);
+
+        let warned = |when, whole, alerts: &[u8]| Point { when, whole, alerts: alerts.to_vec(), ..Point::default() };
+        assert_eq!(kinds(&[warned(1, false, &[4]), warned(2, false, &[])], 12, 2000), ["alerts"]);
+        assert_eq!(kinds(&[warned(1, false, &[18]), warned(2, true, &[4])], 12, 2000), ["alerts"], "the check itself");
+        assert!(kinds(&[warned(1, false, &[18]), warned(2, true, &[]), warned(3, false, &[])], 12, 2000).is_empty(), "read since then");
+        assert_eq!(kinds(&[Point { failed: Some(1), ..warned(1, false, &[3, 6]) }], 12, 2000), ["failed"], "not the same thing twice");
 
         let year = 13 * MONTH;
         assert_eq!(kinds(&[], 12, 1000 + year), ["unread"]);

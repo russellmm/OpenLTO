@@ -5,7 +5,6 @@ use crate::health::Point;
 use crate::library::{KnownTape, Library, Record, Tested};
 use crate::quality::{grade, Grade};
 use crate::{say, Answer};
-use openlto_drive::heat::TOO_HOT;
 use openlto_drive::tape::{Writer, BLOCK_SIZE};
 use openlto_drive::trial::{self, Options, Speed, Stage, Step, Summary};
 use openlto_drive::{Alert, Severity};
@@ -68,7 +67,7 @@ pub fn start(running: &Arc<Running>, library: &Arc<Library>, wish: Wish) -> Answ
 }
 
 fn run(library: &Arc<Library>, watch: &mut Reporter, serial: &str, label: &str, name: &str, bytes: u64, room: u64) -> Answer<Ending> {
-    let (mut drive, _) = library.real.with_locked(serial, label, Some(watch.thermometer()))?;
+    let (mut drive, _) = library.real.with_locked(serial, label, Some(watch.listener(serial)))?;
     if drive.encrypts().map_err(say)? {
         drive.use_key(None).map_err(say)?;
     }
@@ -117,7 +116,7 @@ fn run(library: &Arc<Library>, watch: &mut Reporter, serial: &str, label: &str, 
     if let Err(e) = &result {
         lines += &format!("{e}\n");
         if e.to_string().starts_with(trial::STOPPED_HOT) {
-            running.feel(TOO_HOT);
+            running.too_hot();
         }
     }
     library.keep_test(&lines);
@@ -139,7 +138,7 @@ fn run(library: &Arc<Library>, watch: &mut Reporter, serial: &str, label: &str, 
         }
     };
     // A test can go well and still show that the tape is wearing out. The drive only says so at the end.
-    let mut warnings: Vec<Alert> = drive.alerts().unwrap_or_default().into_iter().filter(|a| a.severity() != Severity::Information).collect();
+    let mut warnings: Vec<Alert> = drive.alerts().unwrap_or_default().into_iter().filter(|a| a.severity() != Severity::Information || a.0 == Alert::LESS_ROOM).collect();
     let marked = warnings.iter().any(|a| a.0 == Alert::LESS_ROOM) && result.as_ref().is_ok_and(|s| s.full == Some(true));
     if marked {
         warnings.retain(|a| a.0 != Alert::LESS_ROOM);

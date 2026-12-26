@@ -1529,6 +1529,70 @@ fn how_a_tape_does_over_time() {
 }
 
 #[test]
+fn warnings_from_the_drive_during_a_job() {
+    let mut b = Bench::new("warnings");
+    let desk = Desk(Arc::new(Mutex::new(VirtualDrive::new())), Arc::default(), Arc::default());
+    desk.0.lock().unwrap().insert(Tape::create(&b.dir.join("REAL1"), "REAL1", 5_000_000_000).unwrap()).unwrap();
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    b.ask("prepare_tape", json!({ "tape": "REAL1", "typed": "REAL1", "name": "Photos" }));
+    let set = |flags: &[u8]| desk.0.lock().unwrap().alerts = flags.iter().map(|n| 1 << (64 - n)).sum();
+    let all = |b: &Bench| b.ask("everything", json!({}));
+    let kinds = |v: &Value| v["health"]["REAL1"]["notes"].as_array().unwrap().iter().map(|n| n["kind"].clone()).collect::<Vec<_>>();
+
+    // The files are fine, so the backup is green. The warnings are in its history and the tape's, and in the window meanwhile.
+    set(&[11, 21]);
+    desk.1.store(true, Ordering::SeqCst);
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": "REAL1", "check": true }));
+    let begun = Instant::now();
+    let now = loop {
+        let now = b.ask("job", json!({}));
+        if now["warnings"][0].is_object() || begun.elapsed() > Duration::from_secs(20) {
+            break now;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!((&now["warnings"][0]["what"], &now["warnings"][1]), (&json!("The drive is due for cleaning."), &json!(null)), "{now:#}");
+    set(&[4, 11, 21]);
+    desk.1.store(false, Ordering::SeqCst);
+    let r = b.wait();
+    assert_eq!((&r["result"], &r["text"], &r["alerts"]), (&json!("good"), &json!("Verified"), &json!([4, 21])), "{r:#}");
+    let v = all(&b);
+    assert_eq!((&v["health"]["REAL1"]["points"][0]["alerts"], &v["health"]["REAL1"]["points"][0]["was_too_hot"]), (&json!([4]), &json!(false)));
+    assert_eq!((&v["warnings"]["4"]["level"], &v["warnings"]["21"]["level"], v["warnings"].as_object().unwrap().len()), (&json!("bad"), &json!("warn"), 2));
+    assert_eq!(kinds(&v), ["alerts"]);
+
+    // The drive still has them, but they belong to the job before. Everything was read since, so the tape is done with them.
+    desk.0.lock().unwrap().tape_was_too_hot = true;
+    std::thread::sleep(Duration::from_millis(1100));
+    b.ask("check", json!({ "tape": "REAL1" }));
+    let r = b.wait();
+    assert_eq!((&r["text"], &r["alerts"]), (&json!("Verified"), &json!([])));
+    let v = all(&b);
+    assert_eq!((kinds(&v), &v["health"]["REAL1"]["points"][0]["was_too_hot"]), (vec![], &json!(true)));
+
+    // The drive's own limit counts, whatever the temperature.
+    set(&[36]);
+    fs::write(b.dir.join("in/more.txt"), "more").unwrap();
+    b.ask("backup", json!({ "name": "Hot", "wanted": { "include": [b.at("in")] }, "tape": "REAL1", "check": true }));
+    let r = b.wait();
+    assert_eq!((&r["result"], &r["alerts"]), (&json!("warn"), &json!([36])), "{r:#}");
+    assert!(r["text"].as_str().unwrap().ends_with(": the drive was too hot"), "{r:#}");
+    set(&[]);
+    assert_eq!(b.backup("REAL1", json!({ "include": [b.at("in")] }))["alerts"], json!([]));
+
+    // Also if the tape can't even be read, and after a restart it's all still there.
+    let before = all(&b)["activity"][0]["id"].clone();
+    set(&[18]);
+    desk.0.lock().unwrap().fail(openlto_scsi::virt::Fault { opcode: openlto_scsi::opcode::READ_6, after: 0, effect: openlto_scsi::virt::Effect::Refuse(openlto_scsi::Sense::new(3, 0x11, 0)) });
+    b.ask("check", json!({ "tape": "REAL1" }));
+    let r = b.wait();
+    assert_eq!(r["alerts"], json!([18]), "{r:#}");
+    assert_ne!(r["id"], before);
+    b.service = Service::with_drive(&b.dir.join("data"), Box::new(desk.clone())).unwrap();
+    assert_eq!((&all(&b)["activity"][0]["alerts"], &b.ask("drive", json!({}))["was_too_hot"]), (&json!([18]), &json!(false)));
+}
+
+#[test]
 fn removing_tapes() {
     let mut b = Bench::new("remove");
     let first = b.tape("First");

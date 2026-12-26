@@ -186,6 +186,7 @@ const CLICKS = {
   choose: async () => { const f = await call('choose_folder'); if (f) { view.folder = f; const at = $('#folder'); if (at) at.value = f; draw(); } },
   restore: () => start('restore', { picks: [...basketOf.values()].map(p => ({ tape: p.tape, path: p.path })), files: taken.files > 0, to: view.to === 'folder' ? view.folder.trim() : null, existing: view.existing }).then(ok => { if (ok) { basketOf.clear(); taken = nothing(); } }),
   untakeall: () => take({ on: false, wish: { below: true } }), widths: () => set({ columns: {} }),
+  warned: v => { const r = data.activity.find(r => r.id === +v); if (r) dialog(html`<h2>${r.name}</h2><p>The drive gave ${warningsOf(r).length === 1 ? 'a warning' : 'these warnings'} during this job, on ${day(r.started)}.</p><div class="tested">${warningsOf(r).map(w => note(w.level, html`<b>${w.what}</b> ${w.advice}`))}</div>${r.checked ? html`<p class="soft">Your files are fine: they were read back and verified.</p>` : ''}<div class="row"><button class="go" data-close>Done</button></div>`); },
   problems: async v => { try { const r = data.activity.find(r => r.id === +v), l = await call('problems', { id: +v }); list(r.name, r.problem_count > l.length ? `The first ${number(l.length)} of ${count(r.problem_count, 'file')} that had a problem.` : `${count(r.problem_count)} had a problem.${r.text === 'Stopped early' || r.result === 'bad' ? '' : ' Everything else went fine.'}`, ['File', 'What happened'], troubles(l)); } catch (e) { fail(e); } },
 };
 document.addEventListener('click', e => {

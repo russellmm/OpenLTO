@@ -38,6 +38,8 @@ pub struct Cartridge {
     /// Each partition: megabytes left, megabytes in total.
     pub partitions: Vec<(u64, u64)>,
     pub contents: Option<Contents>,
+    /// It was too hot in a drive at some point. Its chip keeps that for good.
+    pub was_too_hot: Option<bool>,
     /// Something on it is encrypted. The chip may only know that after the tape was taken out.
     pub encrypted: bool,
     pub position: Option<Position>,
@@ -64,6 +66,10 @@ pub struct Report {
     pub cleaning_cartridge_uses: Option<u64>,
     pub hard_write_errors: Option<u64>,
     pub hard_read_errors: Option<u64>,
+    /// The drive was hotter than it should be at some point. It keeps that for good.
+    pub was_too_hot: Option<bool>,
+    /// How many hours it had been on when that happened last.
+    pub too_hot_at_hours: Option<u64>,
     pub cartridge: Option<Cartridge>,
     /// Questions the drive wouldn't answer.
     pub refused: Vec<String>,
@@ -115,6 +121,7 @@ pub fn status<T: Transport>(drive: &mut Drive<T>) -> Result<Report> {
                 }
                 if let Some(p) = ask!("Tape history", drive.log(0x17)) {
                     c.worm = p.number(0x81).map(|n| n != 0);
+                    c.was_too_hot = p.number(0x82).map(|n| n != 0);
                 }
                 if let Some(p) = ask!("Tape capacity", drive.log(0x31)) {
                     c.partitions = [(1, 3), (2, 4), (5, 7), (6, 8)]
@@ -158,6 +165,8 @@ pub fn status<T: Transport>(drive: &mut Drive<T>) -> Result<Report> {
         cleaning_cartridge_uses,
         hard_write_errors: device.number(0x0E),
         hard_read_errors: device.number(0x0F),
+        was_too_hot: device.number(0x81).map(|n| n != 0),
+        too_hot_at_hours: device.number(0x06).filter(|h| *h > 0),
         cartridge,
         refused,
     })
@@ -274,6 +283,10 @@ impl fmt::Display for Report {
         if let Some(on) = self.compression {
             line(f, "Compression", if on { "On" } else { "Off" })?;
         }
+        if let Some(hot) = self.was_too_hot {
+            let ago = self.too_hot_at_hours.zip(self.power_on_hours).map(|(then, now)| format!(", last {} power-on hours ago", now.saturating_sub(then)));
+            line(f, "Ever too hot", if hot { format!("Yes{}", ago.unwrap_or_default()) } else { "No".into() })?;
+        }
         number(f, "Tapes loaded", self.loads, "")?;
         number(f, "Power-on time", self.power_on_hours, " hours")?;
         number(f, "Tape running time", self.tape_hours, " hours")?;
@@ -346,6 +359,9 @@ impl fmt::Display for Report {
             }
             if let Some(w) = c.worm {
                 line(f, "Write-once", if w { "Yes" } else { "No" })?;
+            }
+            if let Some(hot) = c.was_too_hot {
+                line(f, "Ever too hot", if hot { "Yes" } else { "No" })?;
             }
             number(f, "Times loaded", c.loads, "")?;
             if !c.previous_drive.is_empty() {

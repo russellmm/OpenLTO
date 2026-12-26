@@ -4,7 +4,7 @@ use crate::keys::{pretty, Keys};
 use crate::{lock, say, Answer};
 use openlto_drive::crypt::Block;
 use openlto_drive::heat::{Tell, Watched};
-use openlto_drive::{status, Contents, Drive, Need, Report, Severity, State};
+use openlto_drive::{status, Alert, Contents, Drive, Need, Report, Severity, State};
 use openlto_scsi::{Error, Result, Transport};
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -86,7 +86,7 @@ impl Real {
         }
     }
 
-    /// The drive with a tape that's ready to use. `tell` hears its temperature while it's writing or reading.
+    /// The drive with a tape that's ready to use. `tell` hears how it is while it's writing or reading.
     fn ready(&self, tell: Option<Tell>) -> Answer<(AnyDrive, Loaded)> {
         let _nobody_else = lock(&self.asking);
         let mut d = self.reach(tell)?;
@@ -241,6 +241,21 @@ impl Real {
     }
 }
 
+/// One of the drive's warnings, for the window.
+pub fn warning(a: Alert) -> Value {
+    in_words((a.severity(), a.meaning(), a.what_to_do()))
+}
+
+fn in_words((severity, what, advice): (Severity, &str, &str)) -> Value {
+    let level = match severity {
+        Severity::Information => "plain",
+        Severity::Warning => "warn",
+        Severity::Critical => "bad",
+    };
+    let [what, advice] = [what, advice].map(|t| t.replace('\'', "’"));
+    json!({ "level": level, "what": what, "advice": advice })
+}
+
 fn describe(r: &Report, allowed: Option<Vec<String>>, keys: &Keys) -> Value {
     let (state, text) = match &r.state {
         State::Ready => ("ready", String::new()),
@@ -249,14 +264,7 @@ fn describe(r: &Report, allowed: Option<Vec<String>>, keys: &Keys) -> Value {
         State::CleaningTape => ("cleaning", String::new()),
         State::Problem(p) => ("problem", say(p)),
     };
-    let alerts: Vec<Value> = r.warnings().into_iter().flatten().map(|(severity, what, advice)| {
-        let level = match severity {
-            Severity::Information => "plain",
-            Severity::Warning => "warn",
-            Severity::Critical => "bad",
-        };
-        json!({ "level": level, "what": what, "advice": advice })
-    }).collect();
+    let alerts: Vec<Value> = r.warnings().into_iter().flatten().map(in_words).collect();
     let tape = r.cartridge.as_ref().filter(|c| !c.cleaning && !c.serial.is_empty()).map(|c| {
         let key = keys.of_tape(&c.serial);
         let (kind, program) = match &c.contents {
@@ -283,6 +291,7 @@ fn describe(r: &Report, allowed: Option<Vec<String>>, keys: &Keys) -> Value {
         "cleaning": r.cleaning_need.map(|n| match n { Need::No => "no", Need::Due => "due", Need::Now => "now" }),
         "cleanings": r.cleanings, "loads": r.loads, "hours": r.tape_hours, "power_hours": r.power_on_hours, "hours_since_cleaning": r.tape_hours_since_cleaning,
         "failed_writes": r.hard_write_errors, "failed_reads": r.hard_read_errors,
+        "was_too_hot": r.was_too_hot, "too_hot_ago": r.power_on_hours.zip(r.too_hot_at_hours).map(|(now, then)| now.saturating_sub(then)),
         "alerts": alerts, "tape": tape,
     })
 }

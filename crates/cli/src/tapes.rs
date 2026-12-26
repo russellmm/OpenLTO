@@ -1,9 +1,9 @@
 //! The commands for LTFS tapes: format, backup, contents, check and restore.
 
-use openlto_drive::heat::{Watched, TOO_HOT};
+use openlto_drive::heat::{Heard, Watched, COLD, TOO_HOT};
 use openlto_drive::report::status;
 use openlto_drive::tape::Writer;
-use openlto_drive::Drive;
+use openlto_drive::{Alert, Drive};
 use openlto_engine::backup::{End, Job, RESULT, TOP};
 use openlto_engine::history::{newest, Damaged, Folder, Kept};
 use openlto_engine::{choose::Amount, Base, Choice, Destination, Existing, History, Outcome, Plan, Problem, Progress, Watch, Why};
@@ -183,10 +183,33 @@ impl Transport for To {
     }
 }
 
-/// Shows the drive's temperature, and ends the job cleanly if it's too hot.
-fn show_heat(degrees: u64) {
-    println!("  The drive is at {degrees} °C.");
-    if degrees >= TOO_HOT && !STOP.swap(true, Ordering::Relaxed) {
+/// Shows the drive's temperature and its warnings, each one once, and ends the job cleanly if it's too hot.
+fn listener() -> openlto_drive::heat::Tell {
+    let (mut shown, mut now) = (vec![], None);
+    Box::new(move |heard| match heard {
+        Heard::Degrees(degrees) => {
+            println!("  The drive is at {degrees} °C.");
+            now = Some(degrees);
+            if degrees >= TOO_HOT {
+                too_hot();
+            }
+        }
+        Heard::Alerts(alerts) => {
+            for a in alerts {
+                if a.worth_keeping() && !shown.contains(&a) {
+                    println!("  Warning from the drive: {} {}", a.meaning(), a.what_to_do());
+                    shown.push(a);
+                }
+                if a.0 == Alert::TEMPERATURE && now.is_none_or(|d| d >= COLD) {
+                    too_hot();
+                }
+            }
+        }
+    })
+}
+
+fn too_hot() {
+    if !STOP.swap(true, Ordering::Relaxed) {
         println!("  That's too hot. OpenLTO is ending this job cleanly. Let the drive cool down and improve the airflow.");
     }
 }
@@ -201,7 +224,7 @@ fn open(folder: Option<&str>) -> std::result::Result<Drive<Link>, String> {
         }
         None => To::Real(crate::only_drive().and_then(|d| crate::connect(&d.path)).map_err(say)?),
     };
-    Ok(Drive::new(Watched::new(link, Box::new(show_heat))))
+    Ok(Drive::new(Watched::new(link, listener())))
 }
 
 /// The serial number and the free space for files of the tape that's in the drive.

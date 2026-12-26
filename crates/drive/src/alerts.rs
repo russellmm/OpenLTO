@@ -14,7 +14,24 @@ pub struct Alert(pub u8);
 use Severity::{Critical, Information, Warning};
 
 impl Alert {
+    /// The drive is too hot, or too cold.
+    pub const TEMPERATURE: u8 = 36;
     pub const LESS_ROOM: u8 = 49;
+
+    /// Whether it's about the tape that's in the drive, or came up with it. The drive takes these back when the tape comes out.
+    pub fn with_tape(self) -> bool {
+        matches!(self.0, 1..=19 | 23 | 24 | 33 | 49..=56 | 59 | 60)
+    }
+
+    /// Whether the history of a job should mention it. Not what's part of a normal day: that a tape is write-protected, can't
+    /// be ejected yet, or is too old to be written to by this drive. And nothing that nobody can do anything about.
+    pub fn worth_keeping(self) -> bool {
+        match self.0 {
+            9 | 17 | 50 => false,
+            19 => true,
+            _ => self.severity() != Information,
+        }
+    }
 
     pub fn severity(self) -> Severity {
         self.details().0
@@ -72,7 +89,7 @@ impl Alert {
             37 => (Warning, "The drive's supply voltage is out of range.", "Check its power supply."),
             38 => (Critical, "The drive expects to fail.", SERVICE),
             39 => (Warning, "The drive wants to be tested.", SERVICE),
-            49 => (Warning, "This tape holds less than it should.", "Run a full test on it before you use it for something important."),
+            49 => (Information, "This tape holds less than it should.", "Run a full test on it before you use it for something important."),
             50 => (Warning, "Some of the tape's statistics were lost.", NOTHING),
             51 => (Warning, "The tape's internal directory wasn't saved, so finding files will be slow.", "Read the whole tape once to rebuild it."),
             52 => (Critical, "The tape's system area can't be written.", COPY),
@@ -101,5 +118,7 @@ mod tests {
             }
         }
         assert_eq!(Alert(20).severity(), Critical);
+        let kept = |n| (Alert(n).worth_keeping(), Alert(n).with_tape());
+        assert_eq!([4, 9, 11, 19, 21, 36, 49].map(kept), [(true, true), (false, true), (false, true), (true, true), (true, false), (true, false), (false, true)]);
     }
 }

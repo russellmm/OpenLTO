@@ -2,6 +2,7 @@
 
 use crate::library::Library;
 use crate::{say, Answer};
+use openlto_drive::heat::TOO_WARM;
 use openlto_drive::{Need, Report, Severity, State};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -60,9 +61,18 @@ fn lines(r: &Report, speed: Option<f64>, card: Option<i32>) -> Vec<Line> {
         None => add("plain", "Cleaning", "The drive didn't report whether it needs cleaning.".into()),
     }
     match r.temperature {
-        Some(t) if t >= 55 => add("warn", "Drive temperature", format!("{t} °C. That's too warm. Make sure air can get to the drive.")),
+        Some(t) if t >= TOO_WARM => add("warn", "Drive temperature", format!("{t} °C. That's too warm. Make sure air can get to the drive.")),
         Some(t) => add("good", "Drive temperature", format!("{t} °C.")),
         None => add("plain", "Drive temperature", "Not reported by the drive.".into()),
+    }
+    match (r.was_too_hot, r.power_on_hours.zip(r.too_hot_at_hours)) {
+        (Some(false), _) => add("good", "Overheating", "Never, according to the drive.".into()),
+        (Some(true), Some((now, then))) => add("plain", "Overheating", match now.saturating_sub(then) {
+            0 => "The drive was too hot within the last hour.".into(),
+            n => format!("The drive has been too hot before. Since the last time, it has been on for {n} hour{}.", if n == 1 { "" } else { "s" }),
+        }),
+        (Some(true), None) => add("plain", "Overheating", "The drive has been too hot before.".into()),
+        (None, _) => {}
     }
     if let Some(t) = card {
         let hot = t >= 90;
@@ -132,8 +142,10 @@ mod tests {
         assert!(lines(&r, Some(400e6), Some(55)).iter().all(|l| matches!(l.level, "good" | "plain")), "{:?}", lines(&r, Some(400e6), Some(55)));
         assert_eq!((level(&r, Some(60e6), None, "Connection"), level(&r, None, None, "Connection"), level(&r, None, Some(95), "SAS card temperature")), (Some("warn"), Some("plain"), Some("warn")));
         v.temperature = 58;
+        v.was_too_hot = true;
         v.alerts = 1 << (64 - 20);
         let r = status(&mut Drive::new(Lent(&mut v))).unwrap();
         assert_eq!((level(&r, None, None, "Drive temperature"), level(&r, None, None, "Warning"), level(&r, None, None, "Cleaning")), (Some("warn"), Some("bad"), Some("bad")));
+        assert!(lines(&r, None, None).iter().any(|l| l.what == "Overheating" && l.text.ends_with("on for 1000 hours.")));
     }
 }

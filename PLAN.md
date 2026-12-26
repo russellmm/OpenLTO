@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.2.1):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.2.2):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -94,11 +94,13 @@
 | Feature | State | Notes |
 |---|---|---|
 | Temperature, errors, hours of use and the drive's warnings in plain English | Done | |
+| The drive's warnings (TapeAlert) during every job, kept with the job and in the tape's history | Done | Since 1.2.2. Many are gone once the tape is out, so OpenLTO asks every 30 seconds and at the end |
+| Whether the drive or a tape was ever too hot | Done | Since 1.2.2, from the records that they keep themselves |
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
 | Temperature of the SAS card | Windows | LSI SAS2 cards, also while the tape drive is off (since 1.0.10) |
-| Stops a job if the drive gets too hot | Done | |
+| Stops a job if the drive gets too hot | Done | At 57 °C, which is OpenLTO's own limit (HP has none for LTO-6, and wants LTO-5 drives below 65 °C), or when the drive itself warns. It says so in the window from 55 °C |
 | More than one drive | Not yet | |
 | Tape libraries and autoloaders | Not planned | |
 | Firmware updates | Not planned | HPE's own tool does that |
@@ -111,7 +113,7 @@
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
-| Help: how OpenLTO and LTO tapes work, with a search | Done | 30 topics, written in plain English (1.2.0) |
+| Help: how OpenLTO and LTO tapes work, with a search | Done | 31 topics, written in plain English (1.2.0) |
 | Light and dark | Done | |
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
 | Windows and Linux on the same computer use the same data | Done | Tried with WSL, not on a real Linux system |

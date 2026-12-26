@@ -43,18 +43,21 @@ impl Drop for Noted {
     }
 }
 
-/// Removes a temporary file that a crash left behind, and nothing that isn't called like one.
-pub fn clean_up(own: &Path) {
+/// Finds a temporary file that a crash left behind, and gives back what removes it, and nothing that isn't called like one.
+pub fn left_behind(own: &Path) -> impl FnOnce() + Send + 'static {
     let note = Notes::new(own, "copying");
-    if let Some(at) = note.read().first() {
-        if is_settled(at) {
+    let left = note.read();
+    // Before 1.0.8, it was always in this file. Whoever changes that can only have files deleted that are called like this.
+    let old = note.file().and_then(|f| Some((f.to_path_buf(), std::fs::read_to_string(f).ok()?)));
+    move || {
+        // Another copy may have begun by now, and has written down its own.
+        if left.first().is_some_and(|at| is_settled(at)) && note.read() == left {
             note.write(&[]);
         }
-    }
-    // Before 1.0.8, it was always in this file. Whoever changes that can only have files deleted that are called like this.
-    if let Some((old, at)) = note.file().and_then(|f| Some((f, std::fs::read_to_string(f).ok()?))) {
-        if is_settled(&at) {
-            let _ = std::fs::remove_file(old);
+        if let Some((old, at)) = old {
+            if is_settled(&at) {
+                let _ = std::fs::remove_file(old);
+            }
         }
     }
 }
@@ -151,7 +154,7 @@ fn get(library: &Library, watch: &mut Reporter, tape: &KnownTape, other: &KnownT
         }
     }
     watch.change(|n| n.tape_name = tape.name.clone());
-    let drive = library.insert_for_job(&tape.serial, watch.thermometer())?;
+    let drive = library.insert_for_job(&tape.serial, watch.listener(&tape.serial))?;
     watch.in_drive = tape.real;
     Ok(Some(drive))
 }
@@ -262,7 +265,7 @@ mod tests {
         let left = |name: &str| {
             std::fs::write(dir.join(name), "data").unwrap();
             std::fs::write(dir.join("copying.txt"), dir.join(name).display().to_string()).unwrap();
-            clean_up(&dir);
+            left_behind(&dir)();
             (dir.join(name).exists(), dir.join("copying.txt").exists())
         };
         assert_eq!(left("OpenLTO copy 1234.tmp"), (false, false));
@@ -270,8 +273,18 @@ mod tests {
             assert_eq!(left(other), (true, false), "{other}");
         }
         std::fs::write(dir.join("copying.txt"), dir.join("gone/OpenLTO copy 5.tmp").display().to_string()).unwrap();
-        clean_up(&dir);
+        left_behind(&dir)();
         assert!(dir.join("copying.txt").exists(), "that disk may come back");
+        // One that begins while the last one is cleaned up keeps its file, and its note.
+        let (last, new) = (dir.join("OpenLTO copy 6.tmp"), dir.join("OpenLTO copy 7.tmp"));
+        for at in [&last, &new] {
+            std::fs::write(at, "data").unwrap();
+        }
+        std::fs::write(dir.join("copying.txt"), last.display().to_string()).unwrap();
+        let clean = left_behind(&dir);
+        std::fs::write(dir.join("copying.txt"), new.display().to_string()).unwrap();
+        clean();
+        assert_eq!((last.exists(), new.exists(), std::fs::read_to_string(dir.join("copying.txt")).unwrap()), (false, true, new.display().to_string()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

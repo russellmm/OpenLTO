@@ -247,6 +247,7 @@ impl Service {
                 // The best tape first.
                 "compared": health::compared(l).into_iter().map(|c| c.serial).collect::<Vec<_>>(),
                 "health": health::tapes(l),
+                "warnings": health::warnings(l),
                 "settings": l.settings(),
                 "keys": l.real.keys.list(),
                 "online": l.online.state(),

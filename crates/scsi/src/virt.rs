@@ -305,6 +305,9 @@ pub struct VirtualDrive {
     pub failed: u16,
     read_bytes: u64,
     pub temperature: u8,
+    /// It says that it was too hot once, and that the tape was.
+    pub was_too_hot: bool,
+    pub tape_was_too_hot: bool,
     pace: Option<pace::Pace>,
     /// The key it has. Everything written now is encrypted with it.
     crypt: Option<Lock>,
@@ -384,6 +387,8 @@ impl Default for VirtualDrive {
             failed: 0,
             read_bytes: 0,
             temperature: 34,
+            was_too_hot: false,
+            tape_was_too_hot: false,
             pace: None,
             crypt: None,
             can_encrypt: true,
@@ -841,7 +846,9 @@ impl VirtualDrive {
                 for (code, value) in [(0u16, self.loads), (1, self.cleanings), (2, 9000), (3, 400), (8, 12), (0x0C, 80), (0x0E, 0), (0x0F, 0)] {
                     add(code, &value.to_be_bytes());
                 }
+                add(0x06, &if self.was_too_hot { 8000u32 } else { 0 }.to_be_bytes());
                 add(0x40, b"VIRTUAL001");
+                add(0x81, &(self.was_too_hot as u16).to_be_bytes());
             }
             0x17 => {
                 if let Some(t) = tape {
@@ -856,6 +863,7 @@ impl VirtualDrive {
                     add(0x43, b"OPENLTO ");
                     add(0x80, &[t.write_protected as u8]);
                     add(0x81, &[0]);
+                    add(0x82, &[self.tape_was_too_hot as u8]);
                 } else {
                     add(0x00, &[0]);
                 }

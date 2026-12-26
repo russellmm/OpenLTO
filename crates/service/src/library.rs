@@ -141,6 +141,9 @@ pub struct Record {
     pub frozen: u64,
     pub problem_count: usize,
     pub problems: Vec<Trouble>,
+    /// What the drive warned about, by number. It wasn't about anything OpenLTO found wrong with the files.
+    #[serde(default)]
+    pub alerts: Vec<u8>,
     /// For a test of the drive that got to its end.
     #[serde(default)]
     pub tested: Option<Tested>,
@@ -370,10 +373,11 @@ impl Library {
         };
         l.pack_old_books();
         l.after_a_crash();
-        let own = l.own.clone();
+        // What's left behind is looked up now, and not once a job may have written down something of its own.
+        let (snapshots, copies) = (crate::snapshot::left_behind(&l.own), crate::job::copy::left_behind(&l.own));
         std::thread::spawn(move || {
-            crate::snapshot::clean_up(&own);
-            crate::job::copy::clean_up(&own);
+            snapshots();
+            copies();
         });
         // Tests and checks from before these numbers were kept. The history forgets them some day.
         let old: Vec<(String, Point)> = lock(&l.activity).iter().filter_map(|r| Some((r.tape.clone(), Point::from_record(r)?))).collect();
@@ -533,7 +537,7 @@ impl Library {
     }
 
     /// Like `insert`, for a backup, a restore or a check: those take as long on a practice tape as on a real one, if
-    /// that's what the person wants. `tell` hears how warm the real drive is.
+    /// that's what the person wants. `tell` hears how the real drive is.
     pub fn insert_for_job(&self, serial: &str, tell: Tell) -> Answer<AnyDrive> {
         let known = self.tape(serial)?;
         if known.real {

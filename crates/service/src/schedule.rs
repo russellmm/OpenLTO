@@ -241,7 +241,7 @@ impl Planner {
                 _ => format!("{what} didn't finish"),
             };
             let on = if r.kind == "backup" { format!(" on \"{}\"", r.tape_name) } else { String::new() };
-            s.news.push(News { title, text: format!("{}{on}.", r.text.trim_end_matches('.')) });
+            s.news.push(News { title, text: format!("{}{on}.{}", r.text.trim_end_matches('.'), if r.alerts.is_empty() { "" } else { " The drive gave a warning. OpenLTO shows what to do." }) });
         }
         let need = self.running.now().and_then(|n| n.need.map(|need| (called(&n.kind, &n.name, &n.tape_name), need)));
         let asked = need.as_ref().map(|(_, n)| format!("{} {}", n.tape, n.another));
