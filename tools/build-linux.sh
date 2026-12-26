@@ -16,6 +16,7 @@ rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclud
 cd "$copy"
 # Folder names from this computer stay out of the programs.
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=home"$'\x1f'"--remap-path-prefix=$copy=openlto"
+export OPENLTO_BUILT="$(date +%F)"
 nice -n 19 cargo build --release --locked -p openlto-app -p openlto-cli
 if grep -aqF "$HOME/" target/release/openlto-window target/release/openlto; then echo "The programs still have your home folder in them." >&2; exit 1; fi
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -30,7 +31,7 @@ install -Dm755 target/release/openlto "$root/usr/bin/openlto"
 install -Dm644 LICENSE "$root/usr/share/doc/openlto/copyright"
 python3 tools/licenses.py x86_64-unknown-linux-gnu "$root/usr/share/doc/openlto/LICENSES-OF-LIBRARIES.txt"
 install -Dm644 crates/app/icons/icon.png "$root/usr/share/icons/hicolor/256x256/apps/com.openlto.app.png"
-sed -i "s/@VERSION@/$version/;s/@DATE@/$(date +%F)/" "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"
+sed -i "s/@VERSION@/$version/;s/@DATE@/$OPENLTO_BUILT/" "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"
 if command -v desktop-file-validate > /dev/null; then desktop-file-validate "$root/usr/share/applications/com.openlto.app.desktop"; fi
 if command -v appstreamcli > /dev/null; then appstreamcli validate --no-net "$root/usr/share/metainfo/com.openlto.app.metainfo.xml"; fi
 
@@ -44,7 +45,7 @@ tar -C "$work" -czf "$here/dist/OpenLTO-$version-linux-x86_64.tar.gz" --owner=0 
 mkdir -p "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<END
 Package: openlto
-Version: $version
+Version: $version+${OPENLTO_BUILT//-/}
 Architecture: amd64
 Maintainer: OpenLTO <openlto@localhost>
 Homepage: https://github.com/russellmm/OpenLTO

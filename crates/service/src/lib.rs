@@ -17,6 +17,7 @@ mod online;
 pub mod real;
 mod scan;
 mod previews;
+pub use openlto_engine::VERSION;
 pub use previews::maker as pictures;
 mod quality;
 mod room;
@@ -226,7 +227,7 @@ impl Service {
         let l = &self.library;
         match name {
             "everything" => Ok(json!({
-                "version": env!("CARGO_PKG_VERSION"),
+                "version": openlto_engine::VERSION,
                 "windows": cfg!(windows),
                 "job": self.running.now(),
                 "jobs": l.jobs().iter().map(|j| {

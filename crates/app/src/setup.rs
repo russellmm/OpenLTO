@@ -223,7 +223,7 @@ fn list_it(program: &Path, bytes: u64) -> Done {
     };
     let number = |name: PCWSTR, value: u32| unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, LISTED, name, REG_DWORD.0, Some((&raw const value).cast()), 4).ok() };
     text(w!("DisplayName"), "OpenLTO".into())?;
-    text(w!("DisplayVersion"), env!("CARGO_PKG_VERSION").into())?;
+    text(w!("DisplayVersion"), openlto_service::VERSION.into())?;
     text(w!("DisplayIcon"), program.display().to_string())?;
     text(w!("InstallLocation"), program.parent().unwrap_or(program).display().to_string())?;
     text(w!("UninstallString"), format!("\"{}\" --uninstall", program.display()))?;

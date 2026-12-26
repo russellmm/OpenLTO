@@ -1017,6 +1017,9 @@ fn testing_the_drive() {
     let at = b.at("report.txt");
     b.ask("save_report", json!({ "path": at }));
     let report = fs::read_to_string(at).unwrap();
+    // Wherever there's a version, there's the day it was built.
+    assert!(report.starts_with(&format!("OpenLTO {} on ", openlto_service::VERSION)) && b.ask("everything", json!({}))["version"] == openlto_service::VERSION);
+    assert!(openlto_service::VERSION.contains(" (built ") && openlto_service::VERSION.ends_with(&format!(", {})", &openlto_engine::now::stamp()[..4])), "{}", openlto_service::VERSION);
     assert!(report.contains("Quick check") && report.contains("Last full test") && report.contains("Stopped because the drive reached 60"), "{report}");
 }
 

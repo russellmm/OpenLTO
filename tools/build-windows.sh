@@ -9,6 +9,7 @@ win() { cygpath -w "$1"; }
 separator=$'\x1f'
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(win "$HOME")=home${separator}--remap-path-prefix=$(win "$(ls -d "$HOME"/.cargo/registry/src/*/ | head -1)")=crates${separator}--remap-path-prefix=$(win "$here")=openlto"
 export CARGO_TARGET_DIR="$here/target/clean"
+export OPENLTO_BUILT="$(date +%F)"
 nice -n 19 cargo build --release --locked -p openlto-app -p openlto-cli
 mkdir -p dist
 cp target/clean/release/openlto-window.exe dist/OpenLTO-Setup.exe

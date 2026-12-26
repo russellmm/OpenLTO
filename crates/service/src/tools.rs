@@ -94,7 +94,7 @@ pub fn save_report(library: &Library, path: &Path) -> Answer {
         return Err("Choose where to save the report.".into());
     }
     let (report, speed) = library.real.check()?;
-    let mut text = format!("OpenLTO {} on {}, {}\n\n{report}\nQuick check\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, openlto_engine::now::stamp());
+    let mut text = format!("OpenLTO {} on {}, {}\n\n{report}\nQuick check\n", openlto_engine::VERSION, std::env::consts::OS, openlto_engine::now::stamp());
     for l in lines(&report, speed, library.real.card()) {
         let mark = match l.level {
             "good" => "OK",

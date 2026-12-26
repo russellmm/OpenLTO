@@ -85,6 +85,7 @@ CARGO_ENCODED_RUSTFLAGS="$(IFS=$separator; echo "${flags[*]}")"
 export CARGO_ENCODED_RUSTFLAGS
 export CARGO_TARGET_DIR="$target" CC_x86_64_pc_windows_msvc="$made/bin/cl.exe" AR_x86_64_pc_windows_msvc="$made/bin/lib.exe"
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$linker" CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUNNER=wine
+export OPENLTO_BUILT="$(date +%F)"
 if [ "${1:-}" = test ]; then
     PATH="$made/bin:$PATH" nice -n 19 cargo test --locked --no-fail-fast --target $triple --workspace --lib --bins --tests
     exit

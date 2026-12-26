@@ -22,6 +22,11 @@ pub use restore::{restore, Destination, Existing, Fetch, Restored};
 
 use std::path::{Path, PathBuf};
 
+/// The day this was built, such as `Jan 31, 2026`.
+pub const BUILT: &str = env!("OPENLTO_BUILT_ON");
+/// The version for people to read. Wherever one is shown, the day it was built is, too.
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (built ", env!("OPENLTO_BUILT_ON"), ")");
+
 /// Has files the way they were at one moment, for those that another program is using.
 pub trait Frozen: std::fmt::Debug + Send + Sync {
     /// Where the file is there. Making a snapshot can take some seconds. If there can't be one, says why.

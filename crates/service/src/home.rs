@@ -54,6 +54,8 @@ struct Place {
 struct Mark {
     format: u32,
     version: String,
+    /// When that version was built. Since 1.3.3.
+    built: String,
 }
 
 impl Place {
@@ -173,13 +175,14 @@ fn mark(folder: &Path) -> Answer<()> {
     let at = folder.join(MARK);
     let found: Mark = fs::read_to_string(&at).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     if found.format > FORMAT {
-        return Err(format!("This data was last used by a newer version, OpenLTO {}. Update OpenLTO on this computer first.", found.version));
+        let built = if found.built.is_empty() { String::new() } else { format!(" (built {})", found.built) };
+        return Err(format!("This data was last used by a newer version, OpenLTO {}{built}. Update OpenLTO on this computer first.", found.version));
     }
-    let version = env!("CARGO_PKG_VERSION");
-    if found.version == version && found.format == FORMAT {
+    let (version, built) = (env!("CARGO_PKG_VERSION"), openlto_engine::BUILT);
+    if found.version == version && found.built == built && found.format == FORMAT {
         return Ok(());
     }
-    fs::write(&at, json!({ "format": FORMAT, "version": version }).to_string()).map_err(|e| cannot_write(&e))
+    fs::write(&at, json!({ "format": FORMAT, "version": version, "built": built }).to_string()).map_err(|e| cannot_write(&e))
 }
 
 fn size(path: &Path) -> u64 {
@@ -486,7 +489,9 @@ mod tests {
 
         // What a newer version wrote stays as it is.
         fs::write(dir.join(MARK), r#"{"format":99,"version":"9.9"}"#).unwrap();
-        assert!(mark(&dir).unwrap_err().contains("OpenLTO 9.9"));
+        assert!(mark(&dir).unwrap_err().contains("OpenLTO 9.9. Update"));
+        fs::write(dir.join(MARK), r#"{"format":99,"version":"9.9","built":"Jan 2, 2030"}"#).unwrap();
+        assert!(mark(&dir).unwrap_err().contains("OpenLTO 9.9 (built Jan 2, 2030). Update"));
         assert!(fs::read_to_string(dir.join(MARK)).unwrap().contains("99"));
 
         // Only OpenLTO's own files go.

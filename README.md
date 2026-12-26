@@ -121,7 +121,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 **[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** the setup file for 1.3.2 isn't ready yet, so use [the one from 1.2.3](https://github.com/russellmm/OpenLTO/releases/tag/v1.2.3) for now. It works with the same tapes. Run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+**Windows:** the setup file for 1.3.3 isn't ready yet, so use [the one from 1.2.3](https://github.com/russellmm/OpenLTO/releases/tag/v1.2.3) for now. It works with the same tapes. Run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 

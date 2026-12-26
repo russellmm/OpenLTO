@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-26, version 1.3.2, on Windows still 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, small backups, checks and restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-26, version 1.3.3, on Windows still 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, small backups, checks and restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -101,6 +101,7 @@
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
+| The day of the build next to every version number | Done | Since 1.3.3. `VERSION` in `crates/engine/src/lib.rs`; the build scripts set `OPENLTO_BUILT` |
 | Temperature of the SAS card | Done | Also while the tape drive is off. Windows: LSI SAS2 cards (since 1.0.10). Linux 7.3 or newer: from the driver's own sensor in `/sys`, without root (since 1.3.2) |
 | Stops a job if the drive gets too hot | Done | At 57 °C, which is OpenLTO's own limit (HP has none for LTO-6, and wants LTO-5 drives below 65 °C), or when the drive itself warns. It says so in the window from 55 °C |
 | More than one drive | Not yet | |
