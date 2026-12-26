@@ -121,7 +121,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 **[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** the setup file for 1.3.1 isn't ready yet, so use [the one from 1.2.3](https://github.com/russellmm/OpenLTO/releases/tag/v1.2.3) for now. It works with the same tapes. Run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+**Windows:** the setup file for 1.3.2 isn't ready yet, so use [the one from 1.2.3](https://github.com/russellmm/OpenLTO/releases/tag/v1.2.3) for now. It works with the same tapes. Run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
@@ -139,7 +139,7 @@ You need [Rust](https://rustup.rs). On Linux, you also need the [libraries for T
 cargo build --release -p openlto-app
 ```
 
-The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). To make the downloads yourself, use `tools/build-windows.sh` (in Git Bash) and `tools/build-linux.sh`. They put the setup file and the packages in the `dist` folder. To run the tests, which use pretend tapes and never touch a real drive:
+The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). To make the downloads yourself, use `tools/build-windows.sh` (in Git Bash) and `tools/build-linux.sh`. If Windows is on the same computer, `tools/build-windows-on-linux.sh` builds the setup file from Linux. They put the setup file and the packages in the `dist` folder. To run the tests, which use pretend tapes and never touch a real drive:
 
 ```
 cargo test --workspace
@@ -158,7 +158,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 ## Good to know
 
 - **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
-- On Linux, OpenLTO has worked with the real drive since 1.3.1, tried with small backups of 1 GB. Long jobs, and taking a tape from Windows to Linux or back, haven't been tried yet. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
+- On Linux, OpenLTO has worked with the real drive since 1.3.1, tried with small backups of up to 2 GB. Long jobs, and taking a tape from Windows to Linux or back, haven't been tried yet. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
 - Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with a model of 510 GB, including two files of 101 GB that were larger than the memory for downloads. A slow connection is still to come.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
