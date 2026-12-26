@@ -2,7 +2,7 @@
 //! every byte back, watching speed and temperature.
 
 use crate::speed::{redone, rewrites};
-use crate::tape::{Found, Room, Writer, BLOCK_SIZE, TOO_SMALL};
+use crate::tape::{too_large, Found, Room, Writer, BLOCK_SIZE, SMALL_BLOCK_SIZE};
 use crate::{Alert, Attribute, Cartridge, Contents, Drive, LogPage};
 use openlto_scsi::{Error, Result, Transport};
 use std::time::{Duration, Instant};
@@ -130,20 +130,24 @@ struct Trial<'a, 'b, T: Transport> {
     expected: Vec<u8>,
     /// The most the adapter moves at once.
     most: usize,
+    /// How large the blocks of the long part are.
+    block: usize,
 }
 
 /// Runs the trial. **Erases the tape** named in the options and no other.
 pub fn run<T: Transport>(drive: &mut Drive<T>, options: &Options, say: &mut dyn FnMut(&str), at: &mut dyn FnMut(Stage, u64), stop: &dyn Fn() -> bool) -> Result<Summary> {
     let most = drive.max_transfer().unwrap_or(usize::MAX).min(2 * BLOCK_SIZE);
-    if most < BLOCK_SIZE {
-        return Err(Error::Unsupported(TOO_SMALL.into()));
+    if most < SMALL_BLOCK_SIZE {
+        return Err(Error::Unsupported(format!("{}. Nothing was changed on the tape", too_large(SMALL_BLOCK_SIZE))));
     }
+    // The usual size if it gets through, and the small one otherwise.
+    let block = if most < BLOCK_SIZE { SMALL_BLOCK_SIZE } else { BLOCK_SIZE };
     let (w, before) = Writer::begin(drive, &options.serial)?;
     say(&format!("Erasing and testing tape {}", options.serial));
     if let Some(crate::Cartridge { contents: Some(Contents::Ltfs(v)), .. }) = &before.cartridge {
         say(&format!("It held an LTFS volume formatted by {}", v.program));
     }
-    let mut t = Trial { w, say, at, stop, hottest: 0, buffer: vec![0; most], expected: vec![0; most], most };
+    let mut t = Trial { w, say, at, stop, hottest: 0, buffer: vec![0; most], expected: vec![0; most], most, block };
     t.w.lock(true)?;
     let result = t.all(options, before.cartridge.as_ref(), before.made_with());
     // Whatever happened, the eject button has to work again.
@@ -179,7 +183,7 @@ impl<T: Transport> Trial<'_, '_, T> {
         let drive_protects_data = self.protection()?;
 
         let before = self.w.drive().log(0x17)?;
-        let blocks = options.bytes.div_ceil(BLOCK_SIZE as u64).max(1);
+        let blocks = options.bytes.div_ceil(self.block as u64).max(1);
         let written = self.write_many(blocks)?;
         let between = self.w.drive().log(0x17)?;
         let first = self.w.drive().log(0x03)?;
@@ -317,7 +321,7 @@ impl<T: Transport> Trial<'_, '_, T> {
 
     fn basics(&mut self) -> Result<()> {
         // Partition 0: three blocks, a mark, three blocks, a mark.
-        let sizes = [1, 511, 4096, 65_536, BLOCK_SIZE, self.most.min(1_000_000)];
+        let sizes = [1, 511, 4096, 65_536, self.block, self.most.min(1_000_000)];
         self.w.append_to(0)?;
         for (i, len) in sizes.into_iter().enumerate() {
             self.put(i as u64, len)?;
@@ -377,17 +381,17 @@ impl<T: Transport> Trial<'_, '_, T> {
         let first = self.w.drive().log(0x02)?;
         let room = self.w.drive().log(0x31)?.number(2);
         let (mut step, mut steps, mut took_mb) = (first.clone(), vec![], None);
-        let mut pace = Pace::new("Writing", blocks);
+        let mut pace = Pace::new("Writing", blocks, self.block);
         for i in 0..blocks {
-            if self.put(1000 + i, BLOCK_SIZE)? == Room::NearEnd {
+            if self.put(1000 + i, self.block)? == Room::NearEnd {
                 return Err(wrong("the tape is too small for this much data"));
             }
-            (self.at)(Stage::Writing, (i + 1) * BLOCK_SIZE as u64);
+            (self.at)(Stage::Writing, (i + 1) * self.block as u64);
             if pace.due() {
                 let t = self.look()?;
                 let now = self.w.drive().log(0x02)?;
                 (self.say)(&format!("{}, {}", pace.report(i + 1, t), rewrites(&step, &now)));
-                steps.push(Step { bytes: (i + 1) * BLOCK_SIZE as u64, speed: pace.speeds.last().copied().unwrap_or(0.0), rewrites: redone(&step, &now) });
+                steps.push(Step { bytes: (i + 1) * self.block as u64, speed: pace.speeds.last().copied().unwrap_or(0.0), rewrites: redone(&step, &now) });
                 step = now;
             }
         }
@@ -399,7 +403,7 @@ impl<T: Transport> Trial<'_, '_, T> {
         let last = self.w.drive().log(0x02)?;
         let left = self.w.drive().log(0x31)?.number(2);
         if let (Some(a), Some(b)) = (room, left) {
-            let data = (blocks * BLOCK_SIZE as u64) >> 20;
+            let data = (blocks * self.block as u64) >> 20;
             took_mb = Some(a.saturating_sub(b));
             (self.say)(&format!("{} on average. {data} MB of data took {} MB of tape", rewrites(&first, &last), a.saturating_sub(b)));
         }
@@ -408,10 +412,10 @@ impl<T: Transport> Trial<'_, '_, T> {
 
     fn read_many(&mut self, blocks: u64) -> Result<Speed> {
         self.w.drive().locate(1, 2)?;
-        let mut pace = Pace::new("Reading and comparing", blocks);
+        let mut pace = Pace::new("Reading and comparing", blocks, self.block);
         for i in 0..blocks {
-            self.check(1000 + i, BLOCK_SIZE)?;
-            (self.at)(Stage::Reading, (i + 1) * BLOCK_SIZE as u64);
+            self.check(1000 + i, self.block)?;
+            (self.at)(Stage::Reading, (i + 1) * self.block as u64);
             if pace.due() {
                 let t = self.look()?;
                 (self.say)(&pace.report(i + 1, t));
@@ -432,7 +436,7 @@ impl<T: Transport> Trial<'_, '_, T> {
             let i = (n * 2_654_435_761) % blocks;
             let start = Instant::now();
             self.w.drive().locate(1, 2 + i)?;
-            self.check(1000 + i, BLOCK_SIZE)?;
+            self.check(1000 + i, self.block)?;
             slowest = slowest.max(start.elapsed());
         }
         (self.say)(&format!("Jumping to 5 scattered blocks: all correct, {:.0} seconds at most", slowest.as_secs_f64()));
@@ -443,20 +447,21 @@ impl<T: Transport> Trial<'_, '_, T> {
 struct Pace {
     what: &'static str,
     blocks: u64,
+    block: usize,
     start: Instant,
     last: Instant,
     last_done: u64,
     speeds: Vec<f64>,
 }
 
-fn mb_per_second(blocks: u64, time: Duration) -> f64 {
-    blocks as f64 * BLOCK_SIZE as f64 / 1e6 / time.as_secs_f64().max(1e-9)
+fn mb_per_second(bytes: f64, time: Duration) -> f64 {
+    bytes / 1e6 / time.as_secs_f64().max(1e-9)
 }
 
 impl Pace {
-    fn new(what: &'static str, blocks: u64) -> Self {
+    fn new(what: &'static str, blocks: u64, block: usize) -> Self {
         let now = Instant::now();
-        Pace { what, blocks, start: now, last: now, last_done: 0, speeds: vec![] }
+        Pace { what, blocks, block, start: now, last: now, last_done: 0, speeds: vec![] }
     }
 
     fn due(&self) -> bool {
@@ -465,14 +470,14 @@ impl Pace {
 
     fn report(&mut self, done: u64, temperature: u64) -> String {
         let now = Instant::now();
-        let speed = mb_per_second(done - self.last_done, now - self.last);
+        let speed = mb_per_second((done - self.last_done) as f64 * self.block as f64, now - self.last);
         self.speeds.push(speed);
         (self.last, self.last_done) = (now, done);
-        format!("{}: {:.1} of {:.1} GB, {speed:.0} MB/s, {temperature} °C", self.what, done as f64 * BLOCK_SIZE as f64 / 1e9, self.blocks as f64 * BLOCK_SIZE as f64 / 1e9)
+        format!("{}: {:.1} of {:.1} GB, {speed:.0} MB/s, {temperature} °C", self.what, done as f64 * self.block as f64 / 1e9, self.blocks as f64 * self.block as f64 / 1e9)
     }
 
     fn finish(self, temperature: u64) -> (String, Speed) {
-        let average = mb_per_second(self.blocks, self.start.elapsed());
+        let average = mb_per_second(self.blocks as f64 * self.block as f64, self.start.elapsed());
         // The first stretch fills the drive's buffer at the speed of the cable, which says nothing about the tape.
         let steady = self.speeds.get(1..).unwrap_or_default();
         let slowest = steady.iter().copied().reduce(f64::min).unwrap_or(average);

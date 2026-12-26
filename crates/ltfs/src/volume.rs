@@ -110,7 +110,7 @@ impl Volume {
         }
         let label = read_label(drive, 0)?;
         if drive.max_transfer().is_some_and(|m| m < label.block_size) {
-            return Err(Error::Refused(format!("This tape has blocks of {} KB, which is more than the adapter can move.", label.block_size / 1024)));
+            return Err(Error::Refused(format!("This tape was written with blocks of {} KB. {}.", label.block_size / 1024, openlto_drive::tape::too_large(label.block_size))));
         }
         let (i, d) = match label.partition {
             p if p == label.index_partition => (0, 1),

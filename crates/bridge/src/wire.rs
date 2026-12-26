@@ -23,7 +23,7 @@ use std::time::Duration;
 const HELLO: &[u8; 8] = b"OpenLTO\x01";
 /// More than any drive takes at once.
 const MOST_DATA: usize = 16 << 20;
-const MOST_TEXT: usize = 64 * 1024;
+pub(crate) const MOST_TEXT: usize = 64 * 1024;
 
 /// The helper's side of getting at drives. The tests have virtual ones.
 pub trait Drives {
@@ -46,13 +46,13 @@ fn put(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend(bytes);
 }
 
-fn number(s: &mut impl Read) -> io::Result<u32> {
+pub(crate) fn number(s: &mut impl Read) -> io::Result<u32> {
     let mut b = [0; 4];
     s.read_exact(&mut b)?;
     Ok(u32::from_be_bytes(b))
 }
 
-fn byte(s: &mut impl Read) -> io::Result<u8> {
+pub(crate) fn byte(s: &mut impl Read) -> io::Result<u8> {
     let mut b = [0];
     s.read_exact(&mut b)?;
     Ok(b[0])
@@ -68,7 +68,7 @@ fn take(s: &mut impl Read, most: usize) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
-fn failure(e: &Error) -> Vec<u8> {
+pub(crate) fn failure(e: &Error) -> Vec<u8> {
     let (kind, system) = match e {
         Error::Disconnected => (1, 0),
         Error::TapeChanged => (2, 0),
@@ -84,7 +84,7 @@ fn failure(e: &Error) -> Vec<u8> {
     out
 }
 
-fn sense_bytes(s: Option<Sense>) -> [u8; 12] {
+pub(crate) fn sense_bytes(s: Option<Sense>) -> [u8; 12] {
     let mut b = [0; 12];
     if let Some(s) = s {
         let flags = [true, s.filemark, s.end_of_medium, s.wrong_length, s.deferred, s.information.is_some()];
@@ -95,7 +95,7 @@ fn sense_bytes(s: Option<Sense>) -> [u8; 12] {
     b
 }
 
-fn sense_from(b: [u8; 12]) -> Option<Sense> {
+pub(crate) fn sense_from(b: [u8; 12]) -> Option<Sense> {
     let flag = |i: u8| b[0] >> i & 1 == 1;
     let n = i64::from_be_bytes([b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11]]);
     flag(0).then(|| Sense {
@@ -105,6 +105,22 @@ fn sense_from(b: [u8; 12]) -> Option<Sense> {
         deferred: flag(4),
         information: flag(5).then_some(n),
         ..Sense::new(b[1], b[2], b[3])
+    })
+}
+
+/// What [`failure`] wrote, after its first byte.
+pub(crate) fn failed(s: &mut impl Read) -> io::Result<Error> {
+    let kind = byte(s)?;
+    let system = number(s)? as i32;
+    let text = String::from_utf8_lossy(&take(s, MOST_TEXT)?).into_owned();
+    Ok(match kind {
+        1 => Error::Disconnected,
+        2 => Error::TapeChanged,
+        4 => Error::NoRights,
+        5 => Error::InUse,
+        6 => Error::Winding,
+        3 => Error::Io(io::Error::from_raw_os_error(system)),
+        _ => Error::Unsupported(text),
     })
 }
 
@@ -259,22 +275,10 @@ impl<S: Read + Write> Remote<S> {
 
     /// Reads the start of the answer: whether it worked.
     fn heard(&mut self) -> Result<()> {
-        let s = &mut self.stream;
-        if byte(s).map_err(gone)? == 0 {
-            return Ok(());
+        match byte(&mut self.stream).map_err(gone)? {
+            0 => Ok(()),
+            _ => Err(failed(&mut self.stream).map_err(gone)?),
         }
-        let kind = byte(s).map_err(gone)?;
-        let system = number(s).map_err(gone)? as i32;
-        let text = String::from_utf8_lossy(&take(s, MOST_TEXT).map_err(gone)?).into_owned();
-        Err(match kind {
-            1 => Error::Disconnected,
-            2 => Error::TapeChanged,
-            4 => Error::NoRights,
-            5 => Error::InUse,
-            6 => Error::Winding,
-            3 => Error::Io(io::Error::from_raw_os_error(system)),
-            _ => Error::Unsupported(text),
-        })
     }
 
     fn lines(&mut self, question: u8) -> Result<Vec<String>> {

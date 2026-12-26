@@ -1,4 +1,4 @@
-// Things that once went wrong in OpenLTO's window, tried in Edge without a window, with a virtual tape and a new data folder:
+// Things that once went wrong in OpenLTO's window, tried in Edge without a window (Chrome on Linux), with a virtual tape and a new data folder:
 //   cargo build --release -p openlto-service --example window-server && node tools/check-window.mjs
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 import { pretendHub } from './pretend-hub.mjs';
@@ -8,8 +8,8 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'openlto-window-check-')), fi
 fs.mkdirSync(files); fs.mkdirSync(data); fs.writeFileSync(path.join(files, 'a.txt'), 'abc');
 const point = when => ({ when, kind: 'test', name: 'Things', wrote: 5e10, read: 5e10, twice: .003, write_retries: 0, read_retries: 0, read_again: 0, corrections: 120, failed: 0, hottest: 40, loads: 3, life_written: 1e12, life_read: 1e12, whole: true, sure: true });
 fs.writeFileSync(path.join(data, 'health.json'), JSON.stringify({ PRETEND01: [point(1.79e9), point(1.7905e9)] }));
-const server = spawn(path.join(here, 'target/release/examples/window-server.exe'), [String(port), data, path.join(temp, 'tape')], { stdio: 'ignore', env: { ...process.env, PRETEND_SPEED: '25', PRETEND_HUB: hub.site } });
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(temp, 'edge')}`, '--no-first-run', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore' });
+const server = spawn(path.join(here, `target/release/examples/window-server${process.platform === 'win32' ? '.exe' : ''}`), [String(port), data, path.join(temp, 'tape')], { stdio: 'ignore', env: { ...process.env, PRETEND_SPEED: '25', PRETEND_HUB: hub.site } });
+const edge = spawn(process.platform === 'win32' ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(temp, 'edge')}`, '--no-first-run', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore' });
 let bad = 0; const end = async code => { server.kill(); edge.kill(); await sleep(500); try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} process.exit(code); };
 setTimeout(() => { console.log('It took too long'); end(2); }, 90000);
 const check = (what, got, wanted) => { const [a, b] = [got, wanted].map(x => JSON.stringify(x)); if (a !== b) { bad++; console.log(`${what}: ${a} instead of ${b}`); } };

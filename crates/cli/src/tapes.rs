@@ -2,7 +2,7 @@
 
 use openlto_drive::heat::{Heard, Watched, COLD, TOO_HOT};
 use openlto_drive::report::status;
-use openlto_drive::tape::Writer;
+use openlto_drive::tape::{Writer, BLOCK_SIZE, SMALL_BLOCK_SIZE};
 use openlto_drive::{Alert, Drive};
 use openlto_engine::backup::{End, Job, RESULT, TOP};
 use openlto_engine::history::{newest, Damaged, Folder, Kept};
@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 const HELP: &str = "Tapes, backups and restores
 
-  openlto format --name NAME [--barcode CODE] --erase SERIAL
-                               ERASE this tape and make it an empty LTFS tape
+  openlto format --name NAME [--barcode CODE] [--blocks 256] --erase SERIAL
+                               ERASE this tape and make it an empty LTFS tape. Its blocks are 512 KB unless you say 256
   openlto backup FOLDER... --serial SERIAL
                                Add folders, drives or single files to a tape
   openlto contents [PATH]      Show the backups on the tape, or what's in one of its folders
@@ -34,6 +34,9 @@ PATH is a path on the tape, such as \"OpenLTO/Photos/2026-12-23 16.05.12, full/D
 
 Every command here also takes --virtual DIR, to use a virtual tape in a folder. It needs no serial number, and
 \"openlto format --virtual DIR --name NAME\" makes a new one.
+
+On Linux, --large-blocks also allows blocks of 512 KB where the system only moves 256 KB at once, such as behind
+Thunderbolt. It needs an LSI SAS2 card. Tapes that were written with such blocks can't be used there without it.
 
 Options for backup:
   --job NAME                   What to call it. Backups go in a folder with this name
@@ -109,8 +112,8 @@ struct Options {
 }
 
 impl Options {
-    const VALUES: [&str; 13] =
-        ["virtual", "serial", "erase", "name", "barcode", "job", "skip", "skip-folder", "skip-type", "larger-than", "older-than", "to", "existing"];
+    const VALUES: [&str; 14] =
+        ["blocks", "virtual", "serial", "erase", "name", "barcode", "job", "skip", "skip-folder", "skip-type", "larger-than", "older-than", "to", "existing"];
     const FLAGS: [&str; 8] = ["skip-hidden", "skip-system", "list", "no-check", "changes", "anyway", "continue", "original"];
 
     fn read(words: &[&str]) -> std::result::Result<Options, String> {
@@ -237,6 +240,11 @@ fn format(o: &mut Options) -> Outcomes {
     let (folder, erase) = (o.one("virtual")?, o.one("erase")?);
     let name = o.one("name")?.ok_or("Give the tape a name: --name NAME.")?;
     let barcode = o.one("barcode")?.unwrap_or_default();
+    let block = match o.one("blocks")?.as_deref() {
+        None | Some("512") => BLOCK_SIZE,
+        Some("256") => SMALL_BLOCK_SIZE,
+        Some(_) => return Err("A tape's blocks can be 512 or 256 KB: --blocks 256.".into()),
+    };
     if !(barcode.is_empty() || barcode.len() == 6 || barcode.len() == 8) || !barcode.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
         return Err("A tape's barcode has 6 or 8 capital letters and digits.".into());
     }
@@ -261,7 +269,7 @@ fn format(o: &mut Options) -> Outcomes {
     }
     println!("Formatting tape {serial}. On a real drive, this takes a few minutes.");
     let (mut w, _) = Writer::begin(&mut drive, &serial).map_err(say)?;
-    openlto_ltfs::format(&mut w, &name, &barcode).map_err(say)?;
+    openlto_ltfs::format_with(&mut w, &name, &barcode, block).map_err(say)?;
     println!("Tape {serial} is now an empty LTFS tape named \"{name}\".");
     Ok(true)
 }

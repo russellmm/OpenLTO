@@ -5,7 +5,7 @@ use openlto_drive::report::{status, Contents};
 use openlto_drive::{chip, Attribute, Drive};
 use openlto_ltfs::index::{Lock, Times, Xattr};
 use openlto_ltfs::volume::order;
-use openlto_ltfs::{format, Dir, Entry, Error, File, Reader, Result, Session, Source, State, Time, Volume};
+use openlto_ltfs::{format, format_with, Dir, Entry, Error, File, Reader, Result, Session, Source, State, Time, Volume};
 use openlto_scsi::virt::{Effect, Fault, Tape, VirtualDrive};
 use openlto_scsi::{opcode, Completion, Data, Transport};
 use std::cell::RefCell;
@@ -165,6 +165,59 @@ fn files_of_every_size_come_back() {
             assert_eq!(file(&v, &path).xattrs[0].value, [i as u8, 0xFF]);
         }
     }
+}
+
+/// A connection that moves no more than 256 KB at once, as in Linux behind Thunderbolt.
+struct Narrow(Shared);
+impl Transport for Narrow {
+    fn max_transfer(&self) -> Option<usize> {
+        Some(256 * 1024)
+    }
+    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> openlto_scsi::Result<Completion> {
+        let len = match &data {
+            Data::In(b) => b.len(),
+            Data::Out(b) => b.len(),
+            Data::None => 0,
+        };
+        assert!(len <= 256 * 1024, "{len} bytes at once");
+        self.0.execute(cdb, data, timeout)
+    }
+}
+
+#[test]
+fn blocks_of_both_sizes() {
+    const SMALL: usize = 256 * 1024;
+    let (_shelf, shared, mut d) = formatted("both-sizes");
+    session(&mut d, false, |s| add(s, &["large"], &bytes(1, 3 * SMALL))).unwrap();
+    let mut narrow = Drive::new(Narrow(shared));
+    // Large blocks don't get through. Nobody finds out in the middle of something, and nothing is erased.
+    let e = Volume::open(&mut narrow).unwrap_err();
+    assert!(e.to_string().contains("blocks of 512 KB"), "{e}");
+    let e = format(&mut Writer::begin(&mut narrow, SERIAL).unwrap().0, "New", "").unwrap_err();
+    assert!(e.to_string().contains("Nothing was changed"), "{e}");
+    let v = Volume::open(&mut d).unwrap();
+    assert_eq!((v.label.block_size, contents(&mut d, &v, &["large"])), (2 * SMALL, bytes(1, 3 * SMALL)));
+
+    let sizes = [0, 1, SMALL - 1, SMALL, SMALL + 1, 5 * SMALL + 7, 100];
+    {
+        let (mut w, _) = Writer::begin(&mut narrow, SERIAL).unwrap();
+        format_with(&mut w, "Small", "", SMALL).unwrap();
+        let mut s = Session::begin(&mut w, false).unwrap();
+        for (i, n) in sizes.iter().enumerate() {
+            s.add_file(&["dir", &i.to_string()], &Source::default(), &mut &bytes(i, *n)[..]).unwrap();
+        }
+        s.finish().unwrap();
+        assert_eq!(Volume::open(&mut narrow).unwrap().label.block_size, SMALL);
+    }
+    // A connection that moves more reads it as well, and what it adds keeps the tape's own size.
+    session(&mut d, false, |s| add(s, &["later"], &bytes(9, 3 * SMALL))).unwrap();
+    let v = Volume::open(&mut d).unwrap();
+    assert_eq!((v.label.block_size, v.state), (SMALL, State::Clean));
+    for (i, n) in sizes.iter().enumerate() {
+        assert_eq!(contents(&mut d, &v, &["dir", &i.to_string()]), bytes(i, *n), "{i}");
+    }
+    assert_eq!(contents(&mut d, &v, &["later"]), bytes(9, 3 * SMALL));
+    assert_eq!(Volume::open(&mut narrow).unwrap().label.block_size, SMALL);
 }
 
 #[test]

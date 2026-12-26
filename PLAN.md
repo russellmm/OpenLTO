@@ -86,6 +86,7 @@
 | Files on two tapes, and which files are safe to delete | Done | OpenLTO never deletes them itself |
 | Printed labels and a list of contents | Done | Without barcodes: a single drive has no use for them |
 | Practice tapes, which are folders that behave like tapes | Done | |
+| Tapes with blocks of 512 or 256 KB, also in Linux behind Thunderbolt | Done | Since 1.3.1. Linux moves at most 256 KB at once there; larger blocks go through the driver of an LSI SAS2 card: `crates/bridge/src/large.rs`. No measurable difference in speed on LTO-6 (2026-12-26) |
 | Sets of tapes with rotation and dates when they may be reused | Not yet | |
 | Write-once (WORM) tapes | Not yet | |
 | Turn an LTFS tape back into a regular one | Not yet | |

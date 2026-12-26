@@ -8,6 +8,8 @@
 //! window and the command line, with their user's own rights.
 
 mod guard;
+#[cfg(target_os = "linux")]
+pub mod large;
 #[cfg(windows)]
 mod pipe;
 pub mod wire;
@@ -25,6 +27,9 @@ pub enum Link {
     Direct(Device),
     #[cfg(windows)]
     Helper(wire::Remote<std::fs::File>),
+    /// Directly, but for blocks that Linux doesn't move that way.
+    #[cfg(target_os = "linux")]
+    Large(large::Large),
 }
 
 /// With `OPENLTO_SLOW` set to a number of seconds, every command that takes longer is written to the error output, with
@@ -59,6 +64,8 @@ impl Transport for Link {
             Link::Direct(d) => d.max_transfer(),
             #[cfg(windows)]
             Link::Helper(r) => r.max_transfer(),
+            #[cfg(target_os = "linux")]
+            Link::Large(l) => l.max_transfer(),
         }
     }
 }
@@ -69,6 +76,8 @@ impl Link {
             Link::Direct(d) => d.execute(cdb, data, timeout),
             #[cfg(windows)]
             Link::Helper(r) => r.execute(cdb, data, timeout),
+            #[cfg(target_os = "linux")]
+            Link::Large(l) => l.execute(cdb, data, timeout),
         }
     }
 }
@@ -116,7 +125,19 @@ pub fn open(path: &str) -> Result<Link> {
         r.open(path)?;
         return Ok(Link::Helper(r));
     }
-    open_directly(path).map(Link::Direct)
+    let drive = open_directly(path)?;
+    #[cfg(target_os = "linux")]
+    return Ok(large::Large::wrap(path, drive).map_or_else(Link::Direct, Link::Large));
+    #[cfg(not(target_os = "linux"))]
+    Ok(Link::Direct(drive))
+}
+
+/// Whether blocks of 512 KB may be used where Linux doesn't move them the usual way. Means nothing elsewhere.
+pub fn allow_large_blocks(on: bool) {
+    #[cfg(target_os = "linux")]
+    large::allow_large_blocks(on);
+    #[cfg(not(target_os = "linux"))]
+    let _ = on;
 }
 
 fn open_directly(path: &str) -> Result<Device> {

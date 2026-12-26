@@ -191,6 +191,30 @@ fn from_choosing_folders_to_getting_files_back() {
 }
 
 #[test]
+fn block_sizes_for_new_and_erased_tapes() {
+    let b = Bench::new("block-sizes");
+    fs::write(b.dir.join("in/a.bin"), vec![7; 700_000]).unwrap();
+    let block = |tape: &Value| {
+        let mut v = VirtualDrive::new();
+        v.insert(Tape::open(&b.dir.join("data/tapes").join(tape.as_str().unwrap())).unwrap()).unwrap();
+        openlto_ltfs::Volume::open(&mut openlto_drive::Drive::new(v)).unwrap().label.block_size / 1024
+    };
+    let old = b.ask("new_tape", json!({ "name": "Old", "gb": 5 }));
+    // One that doesn't exist means the usual one.
+    for (kb, expected) in [(256, 256), (512, 512), (300, 512), (256, 256)] {
+        b.ask("set", json!({ "real_speed": false, "block_kb": kb }));
+        assert_eq!(block(&b.ask("new_tape", json!({ "name": format!("Tape {kb} {}", b.ask("everything", json!({}))["tapes"].as_array().unwrap().len()), "gb": 5 }))), expected);
+    }
+    // A tape keeps its size, whatever the setting says now, until it's erased.
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": old, "check": true }));
+    assert_eq!((b.wait()["result"].clone(), block(&old)), (json!("good"), 512));
+    b.ask("erase", json!({ "tape": old, "typed": "Old", "name": "Old" }));
+    assert_eq!(block(&old), 256);
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": old, "check": true }));
+    assert_eq!((b.wait()["result"].clone(), block(&old)), (json!("good"), 256));
+}
+
+#[test]
 fn what_is_remembered_survives_a_restart() {
     let b = Bench::new("restart");
     let tape = b.tape("Kept");

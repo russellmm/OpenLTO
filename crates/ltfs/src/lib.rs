@@ -15,7 +15,7 @@ mod xml;
 pub use index::{Dir, Entry, File, Index, Xattr};
 pub use time::Time;
 pub use volume::{Reader, State, Volume};
-pub use write::{format, name_on_chip, Session, Source, ON_CHIP};
+pub use write::{format, format_with, name_on_chip, Session, Source, ON_CHIP};
 
 use std::fmt;
 

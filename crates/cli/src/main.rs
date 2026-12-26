@@ -58,7 +58,20 @@ To approve administrator access only once (Windows):
   openlto helper --quit        Close the helper. Needs no administrator rights";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // OpenLTO started this itself, as root. **Linux lets anybody at this computer do that without a password, whatever comes after
+    // the first word.** So nothing that starts with it may ever get to the commands below, which can write files.
+    #[cfg(target_os = "linux")]
+    if args.first().is_some_and(|a| a == openlto_bridge::large::COMMAND) {
+        return match &args[1..] {
+            [path] if openlto_bridge::large::serve(path).is_ok() => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
+        };
+    }
+    if let Some(i) = args.iter().position(|a| a == "--large-blocks") {
+        args.remove(i);
+        openlto_bridge::allow_large_blocks(true);
+    }
     if let Some(which @ ("trial" | "speed")) = args.first().map(String::as_str) {
         return trial_command(which == "speed", &args[1..]);
     }

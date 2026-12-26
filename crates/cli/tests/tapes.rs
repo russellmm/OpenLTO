@@ -146,3 +146,22 @@ fn looking_at_raw_blocks_changes_nothing() {
     assert_ne!(b.run(&["peek", "raw", "--virtual", "tape"]).0, 0, "it never replaces a file");
     assert!(before == all(&b), "it changed the tape");
 }
+
+/// On Linux, everybody may start this one as root. With anything else behind it, it must do nothing at all.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_part_that_runs_as_root_does_nothing_else() {
+    let dir = std::env::temp_dir().join(format!("openlto-root-part-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("file");
+    let name = file.to_str().unwrap();
+    let tape = dir.join("tape");
+    let tape = tape.to_str().unwrap();
+    for more in [&["--output", name][..], &["status", "--virtual", "--output", name], &["--large-blocks", "--output", name], &["format", "--virtual", tape, "--name", "X"], &["help"], &[], &[name], &["/dev/sda"], &["/dev/null", name]] {
+        let done = std::process::Command::new(env!("CARGO_BIN_EXE_openlto")).arg("large-blocks").args(more).stdin(std::process::Stdio::null()).output().unwrap();
+        assert!(!done.status.success(), "{more:?}");
+        assert!(!String::from_utf8_lossy(&done.stdout).contains("openlto"), "{more:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{more:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

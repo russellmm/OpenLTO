@@ -6,7 +6,7 @@
 use crate::online::Online;
 use crate::{disk, lock, say, Answer, Wanted};
 use openlto_drive::heat::Tell;
-use openlto_drive::tape::Writer;
+use openlto_drive::tape::{Writer, BLOCK_SIZE, SMALL_BLOCK_SIZE};
 use openlto_drive::{report::status, Drive};
 use crate::health::{self, Health, Point};
 use crate::room::Room;
@@ -250,11 +250,22 @@ pub struct Settings {
     pub previews: bool,
     /// How wide somebody made the columns of each list, in pixels.
     pub columns: BTreeMap<String, BTreeMap<String, u32>>,
+    /// How large the blocks of a tape are that's made ready from now on, in KB: 512 or 256.
+    pub block_kb: u32,
+    /// Linux: use blocks of 512 KB also where the system only moves 256 KB at once.
+    pub large_blocks: bool,
+}
+
+impl Settings {
+    /// In bytes. Anything but the small size means the usual one.
+    pub fn block(&self) -> usize {
+        if self.block_kb as usize * 1024 == SMALL_BLOCK_SIZE { SMALL_BLOCK_SIZE } else { BLOCK_SIZE }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { check: true, snapshots: true, theme: "system".into(), real_speed: true, remind: 12, background: false, previews: true, columns: BTreeMap::new() }
+        Settings { check: true, snapshots: true, theme: "system".into(), real_speed: true, remind: 12, background: false, previews: true, columns: BTreeMap::new(), block_kb: 512, large_blocks: false }
     }
 }
 
@@ -376,6 +387,7 @@ impl Library {
             damaged: Mutex::new(load(folder.join("damaged.json"))?),
             whole: Mutex::default(),
         };
+        openlto_bridge::allow_large_blocks(l.settings().large_blocks);
         l.pack_old_books();
         l.after_a_crash();
         // What's left behind is looked up now, and not once a job may have written down something of its own.
@@ -663,7 +675,7 @@ impl Library {
         }
         self.encrypt(&mut drive, serial, key)?;
         let (mut w, _) = Writer::begin(&mut drive, serial).map_err(say)?;
-        let v = openlto_ltfs::format(&mut w, &name, "").map_err(say)?;
+        let v = openlto_ltfs::format_with(&mut w, &name, "", self.settings().block()).map_err(say)?;
         self.introduce(serial, &name);
         self.learn(serial, &mut drive, v)
     }
@@ -816,7 +828,7 @@ impl Library {
             self.encrypt(&mut drive, serial, key)?;
         }
         let (mut w, _) = Writer::begin(&mut drive, serial).map_err(say)?;
-        let v = openlto_ltfs::format(&mut w, name, "").map_err(say)?;
+        let v = openlto_ltfs::format_with(&mut w, name, "", self.settings().block()).map_err(say)?;
         if let Some(t) = lock(&self.tapes).iter_mut().find(|t| t.serial == serial) {
             t.renamed = false;
         }
@@ -1274,6 +1286,7 @@ impl Library {
     }
 
     pub fn set(&self, new: Settings) -> Answer<()> {
+        openlto_bridge::allow_large_blocks(new.large_blocks);
         *lock(&self.settings) = new.clone();
         self.save("settings.json", &new)
     }

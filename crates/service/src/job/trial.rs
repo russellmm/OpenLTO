@@ -166,7 +166,7 @@ fn run(library: &Arc<Library>, watch: &mut Reporter, serial: &str, label: &str, 
 
 fn empty_again(library: &Library, drive: &mut crate::real::AnyDrive, serial: &str, name: &str) -> Answer<()> {
     let (mut w, _) = Writer::begin(drive, serial).map_err(say)?;
-    let v = openlto_ltfs::format(&mut w, name, "").map_err(say)?;
+    let v = openlto_ltfs::format_with(&mut w, name, "", library.settings().block()).map_err(say)?;
     library.real.keys.note(serial, None)?;
     library.introduce(serial, name);
     library.learn(serial, drive, v)

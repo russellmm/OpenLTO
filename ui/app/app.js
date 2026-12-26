@@ -247,7 +247,7 @@ const INPUTS = {
   spacefolder: t => { spaceFolder = t.value; draw(); },
   timed: t => { plan.timed = t.checked; if (t.checked && !plan.when.days.length) plan.when.days = [0, 1, 2, 3, 4, 5, 6]; draw(); }, at: t => { plan.when.at = t.value; }, ontape: t => { plan.when.on_tape = t.checked; draw(); }, background: t => set({ background: t.checked }), stay: t => set({ background: t.checked }),
   twice: t => { plan.twice = t.checked; if (t.checked && !plan.second && seconds().length === 1) plan.second = seconds()[0].serial; draw(); }, second: t => { plan.second = t.value; draw(); },
-  always: t => set({ check: t.checked }), inuse: t => set({ snapshots: t.checked }), previews: t => set({ previews: t.checked }).then(previewsNow), slow: t => set({ real_speed: t.checked }), theme: t => set({ theme: t.value }),
+  always: t => set({ check: t.checked }), inuse: t => set({ snapshots: t.checked }), previews: t => set({ previews: t.checked }).then(previewsNow), slow: t => set({ real_speed: t.checked }), blocksize: t => set({ block_kb: Number(t.value) }), largeblocks: t => set({ large_blocks: t.checked }), theme: t => set({ theme: t.value }),
 };
 /** The backup the way it's set up on the screen. */
 const planned = () => ({ name: plan.name, wanted: wanted(), tape: plan.tape, second: plan.twice ? plan.second : '', check: plan.check, everything: plan.everything, when: { days: plan.timed ? plan.when.days : [], at: plan.when.at, on_tape: plan.when.on_tape } });

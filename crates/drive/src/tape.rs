@@ -25,8 +25,14 @@ mod wait {
 
 /// Good for general use, and what LTFS recommends.
 pub const BLOCK_SIZE: usize = 512 * 1024;
-/// Said before anything is erased, if the adapter can't move a block of that size.
-pub const TOO_SMALL: &str = "The adapter that connects the tape drive can't move 512 KB at once, and OpenLTO needs that. Nothing was changed on the tape";
+/// For tapes that are also used where larger blocks don't get through, such as in Linux behind Thunderbolt.
+pub const SMALL_BLOCK_SIZE: usize = 256 * 1024;
+
+/// What to say if blocks of this size don't get to the drive.
+pub fn too_large(block: usize) -> String {
+    let how = if cfg!(target_os = "linux") { ". Turn on \"Allow 512 KB blocks on Linux\" in OpenLTO's settings, or add --large-blocks on the command line" } else { "" };
+    format!("The connection to the tape drive can't move blocks of {} KB{how}", block / 1024)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {

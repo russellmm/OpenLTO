@@ -105,6 +105,8 @@ The Help screen explains OpenLTO and LTO tapes in plain English: what "Verified"
 
 Settings shows how much space OpenLTO's own data takes (about 300 MB for a million files on tape), and lets you move it to another drive. If your computer runs both Windows and Linux, both can use the same data. Keep OpenLTO up to date on both: an older version doesn't open what a newer one wrote. A second OpenLTO can't open it at the same time, so nothing gets mixed up.
 
+Tapes work in both as well. Linux may limit a drive that's connected through Thunderbolt to blocks of 256 KB, while tapes are usually written with blocks of 512 KB. For those tapes, turn on **Allow 512 KB blocks on Linux** in Settings. That needs an LSI SAS2 card. Or choose 256 KB blocks for new tapes: they work everywhere, and on an LTO-6 drive they were just as fast.
+
 ## What you need
 
 - **An LTO-5 or newer drive.** LTFS needs tapes with two partitions, and those started with LTO-5.
@@ -127,7 +129,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 sudo apt install ./openlto_*_amd64.deb
 ```
 
-It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. For other systems, there's a `.tar.gz` with the same files and a short README.
+It also lets whoever is signed in at the computer use the tape drive, so OpenLTO doesn't need administrator rights. The one exception is the setting for 512 KB blocks: for that, a small part of OpenLTO runs as root while it uses such a tape, and only passes blocks to and from the tape drive. For other systems, there's a `.tar.gz` with the same files and a short README.
 
 ### Build it yourself
 

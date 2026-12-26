@@ -1,5 +1,5 @@
 // Opens every screen of OpenLTO's window, and its large dialogs, at several window sizes, and says which ones show nothing or
-// don't fit. It uses Edge without a window, and a new data folder with a virtual tape:
+// don't fit. It uses Edge without a window (Chrome on Linux), and a new data folder with a virtual tape:
 //   cargo build --release -p openlto-service --example window-server && node tools/check-screens.mjs
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url))), sleep = ms => new Promise(r => setTimeout(r, ms)), port = 20000 + process.pid % 9000, dbg = port + 10000;
@@ -9,8 +9,8 @@ fs.mkdirSync(files, { recursive: true }); for (let i = 0; i < 40; i++) fs.writeF
 const data = path.join(temp, 'data'); fs.mkdirSync(data);
 const point = (when, kind, wrote) => ({ when, kind, name: 'Things', wrote, read: wrote, twice: .003, write_retries: 0, read_retries: 0, read_again: 0, corrections: 120, failed: 0, hottest: 40, loads: 3, life_written: 1e12, life_read: 1e12, whole: kind === 'test', sure: true });
 fs.writeFileSync(path.join(data, 'health.json'), JSON.stringify({ PRETEND01: [point(1.79e9, 'test', 5e10), point(1.7905e9, 'backup', 6e9)] }));
-const server = spawn(path.join(here, 'target/release/examples/window-server.exe'), [String(port), data, path.join(temp, 'tape')], { stdio: 'ignore', env: { ...process.env, PRETEND_SPEED: '25' } });
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(temp, 'edge')}`, '--no-first-run', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore' });
+const server = spawn(path.join(here, `target/release/examples/window-server${process.platform === 'win32' ? '.exe' : ''}`), [String(port), data, path.join(temp, 'tape')], { stdio: 'ignore', env: { ...process.env, PRETEND_SPEED: '25' } });
+const edge = spawn(process.platform === 'win32' ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${path.join(temp, 'edge')}`, '--no-first-run', '--disable-gpu', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--disable-background-timer-throttling', 'about:blank'], { stdio: 'ignore' });
 let bad = 0;
 try {
   let t; for (let i = 0; i < 80 && !t; i++) { try { t = (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find(x => x.type === 'page'); } catch {} if (!t) await sleep(200); }

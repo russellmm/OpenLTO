@@ -4,7 +4,7 @@ use crate::index::{Dir, Entry, Extent, File, Index, Lock, Place, Times, Xattr};
 use crate::label::{vol1, Label};
 use crate::volume::{hex, State, Volume};
 use crate::{name, Error, Result, Time, VERSION};
-use openlto_drive::tape::{Room, Writer, BLOCK_SIZE, TOO_SMALL};
+use openlto_drive::tape::{too_large, Room, Writer, BLOCK_SIZE};
 use openlto_drive::{Attribute, Drive};
 use openlto_scsi::Transport;
 use sha2::{Digest as _, Sha256};
@@ -47,13 +47,19 @@ fn new_uuid() -> Result<String> {
 
 /// **Erases the whole tape** and makes it an empty LTFS volume. `barcode` is what's printed on the cartridge, if anything.
 pub fn format<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str) -> Result<Volume> {
+    format_with(w, name, barcode, BLOCK_SIZE)
+}
+
+/// The same with blocks of another size. The tape keeps it until it's erased, and everything that reads or writes it goes by
+/// what its label says.
+pub fn format_with<T: Transport>(w: &mut Writer<'_, T>, name: &str, barcode: &str, block: usize) -> Result<Volume> {
     if !name::fits_xml(name) || name.chars().count() > name::LONGEST {
         return Err(Error::Refused("A tape's name can have up to 255 characters, and no control characters.".into()));
     }
-    if w.drive().max_transfer().is_some_and(|m| m < BLOCK_SIZE) {
-        return Err(Error::Refused(format!("{TOO_SMALL}.")));
+    if w.drive().max_transfer().is_some_and(|m| m < block) {
+        return Err(Error::Refused(format!("{}. Nothing was changed on the tape.", too_large(block))));
     }
-    let label = Label::new(new_uuid()?, BLOCK_SIZE);
+    let label = Label::new(new_uuid()?, block);
     w.format_for_ltfs()?;
     forget_old_notes(w)?;
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>OpenLTO</vendor>
+  <vendor_url>https://github.com/russellmm/OpenLTO</vendor_url>
+  <!-- Only for "openlto large-blocks DRIVE", which reads and writes blocks on a tape and does nothing else. Whoever is signed in
+       at this computer may do that with its tape drives anyway (see 70-openlto.rules), so there's no question. -->
+  <action id="com.openlto.app.large-blocks">
+    <description>Use 512 KB blocks on tapes</description>
+    <message>OpenLTO needs your permission to use tapes with 512 KB blocks</message>
+    <icon_name>com.openlto.app</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/openlto</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">large-blocks</annotate>
+  </action>
+</policyconfig>

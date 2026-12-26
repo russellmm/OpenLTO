@@ -8,6 +8,8 @@ pub mod virt;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod mpt;
 #[cfg(any(windows, test))]
 mod card;
 #[cfg(windows)]
@@ -18,6 +20,8 @@ pub use sense::{key, Sense};
 
 #[cfg(target_os = "linux")]
 pub use linux::{discover, SgDevice as Device};
+#[cfg(target_os = "linux")]
+pub use mpt::{ignore_interrupts, CardChannel};
 #[cfg(windows)]
 pub use windows::{card_temperatures, discover, AdapterDevice as Device};
 

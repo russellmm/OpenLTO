@@ -50,7 +50,7 @@ Maintainer: OpenLTO <openlto@localhost>
 Homepage: https://github.com/russellmm/OpenLTO
 Installed-Size: $(du -sk --exclude=DEBIAN "$root" | cut -f1)
 Depends: $needs, libayatana-appindicator3-1
-Recommends: libnotify-bin
+Recommends: libnotify-bin, pkexec
 Section: utils
 Priority: optional
 Description: Back up to LTO tape and restore from it

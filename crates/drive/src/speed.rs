@@ -79,9 +79,10 @@ pub(crate) fn rewrites(before: &LogPage, after: &LogPage) -> String {
 
 /// How fast the drive's memory comes across, in bytes per second. It doesn't touch the tape, and needs none.
 pub fn connection<T: Transport>(d: &mut Drive<T>, time: Duration) -> Result<f64> {
+    let size = d.max_transfer().unwrap_or(usize::MAX).min(BLOCK_SIZE);
     // The first ones only wake everything up.
-    cable(d, BLOCK_SIZE, time / 4)?;
-    Ok(cable(d, BLOCK_SIZE, time)?.rate() * 1e6)
+    cable(d, size, time / 4)?;
+    Ok(cable(d, size, time)?.rate() * 1e6)
 }
 
 /// Room left on the data partition, in MB of 2^20 bytes.

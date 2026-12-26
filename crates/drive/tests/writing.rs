@@ -284,7 +284,12 @@ fn an_adapter_with_a_low_limit() {
         d.to_end_of_data().unwrap();
         d.position().unwrap().block
     };
-    let mut d = Drive::new(Narrow(s, 256 * 1024));
+    let mut d = Drive::new(Narrow(s.clone(), 256 * 1024));
+    trial::run(&mut d, &options, &mut |_| {}, &mut |_, _| {}, &|| false).unwrap();
+    openlto_drive::speed::connection(&mut d, Duration::from_millis(30)).unwrap();
+    // Two blocks from the basics, 77 of 256 KB, and a mark behind each.
+    assert_eq!(end(&mut d), 2 + 77 + 1);
+    let mut d = Drive::new(Narrow(s, 128 * 1024));
     let before = end(&mut d);
     let e = trial::run(&mut d, &options, &mut |_| {}, &mut |_, _| {}, &|| false).unwrap_err();
     assert!(e.to_string().contains("Nothing was changed"), "{e}");
