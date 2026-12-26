@@ -1,10 +1,10 @@
-# Puts the film together:  film.py A-FOLDER B-FOLDER OUT.mp4 [still SECONDS...]
+# Puts the film together:  film.py FOLDER OUT.mp4 [still SECONDS...]     CRF=26 makes it smaller. GitHub takes 10 MB.
 import json,sys,math,functools,subprocess,os
 from multiprocessing import Pool
 from PIL import Image,ImageDraw,ImageFont,ImageFilter
 W,H,FPS=1920,1080,30
 WX,WY,WW,WH=184,44,1552,873         # OpenLTO's window
-A,B,OUT=sys.argv[1:4]
+IN,OUT=sys.argv[1:3]
 font=lambda name,size: ImageFont.truetype(f'C:/Windows/Fonts/{name}.ttf',size)
 ease=lambda t: (lambda t:t*t*(3-2*t))(max(0,min(1,t)))
 soft=lambda t: 1-(1-max(0,min(1,t)))**3
@@ -16,7 +16,8 @@ def build():
         if caps and caps[-1][1] is None: caps[-1][1]=t
         caps.append([t,None,text])
     seg(4.2,kind='title')
-    for folder,name in ((A,'a'),(B,'b')):
+    folder=IN
+    for name in ('choose','live','green','internet','rest'):
         for e in json.load(open(f'{folder}/{name}.json',encoding='utf-8')):
             if 'say' in e: cap(e['say'])
             elif 'live' in e:
@@ -31,7 +32,7 @@ def build():
             else:
                 img=f"{folder}/{e['img']}"; img=BAD.get(e['img'],img)
                 seg(e['secs'],kind='ui',img=img,move=e.get('move'),still=e.get('still'),zoom=e.get('zoom'))
-        if name=='a': seg(.01,kind='gap')
+        if name in('green','internet'): seg(.01,kind='gap')
     caps[-1][1]=t
     seg(8.2,kind='more'); seg(5.2,kind='end')
     return segs,caps,t
@@ -86,7 +87,7 @@ def cards(kind,t,d):
     else:
         a=ease(t/.6)*ease((d-t)/1.1); g=logo(190); im.paste(g,(W//2-95,250),g.getchannel('A').point(lambda v:int(v*a)))
         text(im,(W/2,560),'OpenLTO',font('seguisb',104),alpha=a); text(im,(W/2,672),'Back up to tape, and get your files back',font('segoeui',46),(226,212,236),ease((t-.4)/.6)*ease((d-t)/1.1))
-        text(im,(W/2,790),'Free, for Windows and Linux: github.com/russellmm/OpenLTO',font('segoeui',38),(255,255,255),ease((t-.7)/.6)*ease((d-t)/1.1)); text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up. It shows version 1.0.8.',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
+        text(im,(W/2,790),'Free, for Windows and Linux: github.com/russellmm/OpenLTO',font('segoeui',38),(255,255,255),ease((t-.7)/.6)*ease((d-t)/1.1)); text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up. It shows version 1.2.1.',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
     return im
 CUR=[(0,0),(0,17),(4,13.3),(6.8,19.6),(9.6,18.4),(6.9,12.2),(12.2,12.2)]
 def view(s,t):  # The part of the window that's shown: x, y and width in CSS pixels
@@ -99,7 +100,7 @@ def ui(i,t):
     if s['kind']=='live': fr=s['frames']; k=q/(s['t1']-s['t0']); at=fr[0][0]+(fr[-1][0]-fr[0][0])*k; im=pic(min(fr,key=lambda f:abs(f[0]-at))[1])
     else: im=pic(s['img'])
     v0=view(prev,0) if prev and prev['kind'] in('ui','live') else (0,0,1280); v1=view(s,0); e=ease(q/.75); v=[a+(b-a)*e for a,b in zip(v0,v1)]
-    if prev and prev['kind']=='ui' and s['kind']!='live' and q<.2 and prev['img']!=s['img']: im=Image.blend(pic(prev['img']),im,ease(q/.2))
+    if prev and prev['kind']=='ui' and s['kind']!='live' and q<.2 and s['t1']-s['t0']>.3 and prev['img']!=s['img']: im=Image.blend(pic(prev['img']),im,ease(q/.2))
     box=(v[0]*1.5,v[1]*1.5,(v[0]+v[2])*1.5,(v[1]+v[2]*9/16)*1.5); im=im.resize((WW,WH),Image.LANCZOS if v[2]>1279 else Image.BICUBIC,box=box)
     return im,v
 def frame(n):
@@ -134,11 +135,11 @@ def init(b):
 def raw(n): return frame(n).tobytes()
 if __name__=='__main__':
     bad=json.loads(os.environ.get('BAD','{}')); init(bad); print('seconds',round(TOTAL,1))
-    if len(sys.argv)>4:
-        for x in sys.argv[5:]: frame(int(float(x)*FPS)).save(f'{OUT}-{x}.png')
+    if len(sys.argv)>3:
+        for x in sys.argv[4:]: frame(int(float(x)*FPS)).save(f'{OUT}-{x}.png')
         sys.exit()
     here=os.path.dirname(os.path.abspath(__file__)); subprocess.run([os.environ.get('NUMPY_PYTHON',sys.executable),here+'/music.py',OUT+'.wav',str(TOTAL)],check=True)
-    p=subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',OUT+'.wav','-c:v','libx264','-preset','slow','-crf','23','-tune','animation','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-shortest','-movflags','+faststart','-metadata','title=OpenLTO: an introduction',OUT],stdin=subprocess.PIPE)
+    p=subprocess.Popen(['ffmpeg','-v','error','-y','-f','rawvideo','-pix_fmt','rgb24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',OUT+'.wav','-c:v','libx264','-preset','slow','-crf',os.environ.get('CRF','23'),'-tune','animation','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-shortest','-movflags','+faststart','-metadata','title=OpenLTO: an introduction',OUT],stdin=subprocess.PIPE)
     with Pool(24,init,(bad,)) as pool:
         for b in pool.imap(raw,range(int(TOTAL*FPS)),8): p.stdin.write(b)
     p.stdin.close(); p.wait(); print('done',os.path.getsize(OUT)//1000,'KB')

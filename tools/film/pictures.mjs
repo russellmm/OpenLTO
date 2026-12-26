@@ -1,15 +1,8 @@
-import { open, sleep } from './cdp.mjs'; import fs from 'node:fs';
+import { open, sleep, lately } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = 'F:/Claude/OpenLTO/docs/pictures';
 // node pictures.mjs online: choosing folders, and models from a pretend Hugging Face. Nothing is written.
 // node pictures.mjs after drive health: only these. node pictures.mjs during: only the backup.
 const only = process.argv.slice(3), stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
-// Moves everything in a copy of the made-up data to a few minutes ago, so that the pictures say "Today" on any day.
-function lately(folder) {
-  const all = ['jobs', 'activity', 'tapes', 'health'].map(n => [`${folder}/${n}.json`]).map(([f]) => [f, JSON.parse(fs.readFileSync(f, 'utf8'))]);
-  const later = Math.round(Date.now() / 1000) - 480 - Math.max(...all.find(([f]) => f.endsWith('activity.json'))[1].map(a => a.ended || a.started));
-  const move = v => { if (v && typeof v === 'object') for (const k of Object.keys(v)) if (typeof v[k] === 'number' && ['started', 'ended', 'made', 'written', 'when', 'since'].includes(k) && v[k] > 1e9) v[k] += later; else move(v[k]); };
-  for (const [f, v] of all) { move(v); fs.writeFileSync(f, JSON.stringify(v, null, 1)); }
-}
 async function after() {
   copy(r + '/B-shown2', `${r}/pic-${stamp}-b`); lately(`${r}/pic-${stamp}-b`);
   const p = await open({ data: `${r}/pic-${stamp}-b`, tape: r + '/tape1', dsf: 1.5, port: 8796 });
@@ -34,8 +27,8 @@ async function during() {
   await sleep(2500);
   await p.js(`CLICKS.new(); await pause(500); opened.add('M:\\\\'); await open('M:\\\\'); await pause(300); pick('M:\\\\Photos', true); pick('M:\\\\Videos', true); plan.name = 'Photos and videos'; draw(); await pause(2000)`);
   await p.shot(out + '/choose.png');
-  await p.js(`plan.tape = 'DM26001417'; plan.when.days = []; await start('backup', planned()); await pause(500)`);
-  for (let i = 0; i < 200; i++) { const s = await p.js(`return data.job?.step === 'writing' ? data.job.done.bytes / data.job.all.bytes : 0`); if (s > .42) break; await sleep(300); }
+  // A backup that's only on the screen, so nothing has to be written for this picture.
+  await p.js(`go('overview'); data.job = { kind: 'backup', name: 'Photos and videos', tape_name: 'Photos and videos 1', step: 'writing', done: { files: 203, bytes: 2.7e9 }, all: { files: 265, bytes: 5.1e9 }, speed: 160e6, seconds_left: 15, buffer: 1, download: null, file: 'M:\\\\Photos\\\\2026\\\\Iceland\\\\Raw\\\\IMG_6213.CR3', file_size: 41e6, file_done: 2e7, started: Date.now() / 1000 - 17, stopping: false, check: true, reel: .12, need: null, copy: 0 }; polling = true; draw(); await pause(500)`);
   await p.shot(out + '/backing-up.png'); console.log('backing-up'); await p.close();
 }
 async function online() {

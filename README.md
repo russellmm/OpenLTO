@@ -2,9 +2,9 @@
 
 **Back up to LTO tape, and get your files back, without the headaches.** OpenLTO is a backup and restore program for Windows and Linux. Pick your folders, pick a tape, and it does the rest. Then it reads everything back to make sure it's right.
 
-https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
+https://github.com/user-attachments/assets/616cac8a-9657-45f2-b25d-3fb8ad572700
 
-*An introduction, about a minute and a half long. If it doesn't play here, [open the video file](docs/OpenLTO-introduction.mp4). The files, tapes and drive in the video and the pictures are made up.*
+*An introduction, about two minutes long. If it doesn't play here, [open the video file](docs/OpenLTO-introduction.mp4). The files, tapes and drive in the video and the pictures are made up.*
 
 ![The Overview screen](docs/pictures/overview.png)
 
@@ -29,6 +29,7 @@ https://github.com/user-attachments/assets/a281a889-7bef-493e-b9d5-a8c4f9ff2667
 - Verify a backup right away, or write it today and check the tape another day.
 - Set a schedule, or have a backup start when you insert its tape.
 - See at a glance which backups need attention, and when the next one runs.
+- While a backup runs, see its speed, the time left and the file it's at.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
 - Lightroom's previews and edits each count as one file type, so you can leave out the previews and keep the edits.
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.

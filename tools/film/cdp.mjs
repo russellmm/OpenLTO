@@ -18,3 +18,10 @@ export async function open({ data, tape, port = 8796, w = 1280, h = 800, dsf = 2
   const take = (...a) => all.take_(...a), all = { ask, js, on, shot: async (file, o = {}) => { for (let n = 0; n < 8; n++) { await take(file, o); if (o.format === 'jpeg' || !execFileSync('python', [root + '/tools/tiled.py', file]).toString().includes('tiled')) return; await sleep(700); } throw new Error('always tiled: ' + file); }, take_: async (file, o = {}) => { let r; for (let i = 0; i < 6 && !r?.data; i++) { if (i) { console.log('again', file); await ask('Page.bringToFront'); } r = await Promise.race([ask('Page.captureScreenshot', { format: 'png', ...o }), sleep(5000)]); if (i && r?.data) { await sleep(600); r = await ask('Page.captureScreenshot', { format: 'png', ...o }); await sleep(300); r = await ask('Page.captureScreenshot', { format: 'png', ...o }); } } if (o.format !== 'jpeg') for (let i = 0; i < 2; i++) { await sleep(250); const again = await Promise.race([ask('Page.captureScreenshot', { format: 'png', ...o }), sleep(5000)]); if (again?.data) r = again; } fs.writeFileSync(file, Buffer.from(r.data, 'base64')); }, close: async () => { await ask('Browser.close').catch(() => 0); server.kill(); b.kill(); } };
   return all;
 }
+// Moves everything in a copy of the made-up data to a few minutes ago, so that the pictures say "Today" on any day.
+export function lately(folder) {
+  const all = ['jobs', 'activity', 'tapes', 'health'].map(n => [`${folder}/${n}.json`]).map(([f]) => [f, JSON.parse(fs.readFileSync(f, 'utf8'))]);
+  const later = Math.round(Date.now() / 1000) - 480 - Math.max(...all.find(([f]) => f.endsWith('activity.json'))[1].map(a => a.ended || a.started));
+  const move = v => { if (v && typeof v === 'object') for (const k of Object.keys(v)) if (typeof v[k] === 'number' && ['started', 'ended', 'made', 'written', 'when', 'since'].includes(k) && v[k] > 1e9) v[k] += later; else move(v[k]); };
+  for (const [f, v] of all) { move(v); fs.writeFileSync(f, JSON.stringify(v, null, 1)); }
+}

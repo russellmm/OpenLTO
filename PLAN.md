@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-25, version 1.2.1):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-25, version 1.2.1):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, everything works with practice tapes, and there's a package to install, but it hasn't been tried with a real drive yet. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -80,7 +80,7 @@
 | List of all tapes, with contents, free space, grade, where it's kept and notes | Done | |
 | Add a tape that OpenLTO doesn't know, from the tape alone | Done | A complete recovery on another PC hasn't been tried |
 | How each tape does over time, with warnings and reminders | Done | |
-| A grade for each tape from all its recent jobs, and a list with the best one first | Done | Every kind of job counts since 1.0.6. A tape that was taken off the list stays in it, under its serial number (1.0.8) |
+| A grade for each tape from all its recent jobs, and a list with the best one first | Done | Every kind of job counts since 1.0.6. The limits are from HP and from published measurements (1.2.0): `crates/service/src/quality.rs` says which. A tape that was taken off the list stays in it, under its serial number (1.0.8) |
 | Copy one tape to another, through memory or a folder | Done | Real tapes: 47,322 files, 11.5 GB |
 | Files on two tapes, and which files are safe to delete | Done | OpenLTO never deletes them itself |
 | Printed labels and a list of contents | Done | Without barcodes: a single drive has no use for them |
@@ -107,6 +107,7 @@
 
 | Feature | State | Notes |
 |---|---|---|
+| Progress of a running job: speed, time left, the file it's at, and the download | Done | The file since 1.2.1 |
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
