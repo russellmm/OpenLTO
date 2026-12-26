@@ -19,7 +19,7 @@ const HELP: &str = "OpenLTO: tape backup and restore
 
   openlto list                 Show the tape drives on this computer
   openlto status [DRIVE]       Show a drive, its health and the tape in it
-  openlto card                 Show the temperature of the SAS card (LSI SAS2 cards, on Windows)
+  openlto card                 Show the temperature of the SAS card (LSI SAS2 cards; on Linux since 7.3)
   openlto clean [DRIVE]        Follow a cleaning, and say whether it worked
   openlto status --virtual     Show the built-in virtual drive
   openlto status --virtual DIR   ...with the virtual tape in DIR
@@ -152,19 +152,18 @@ fn list() -> Result<Shown> {
     })))
 }
 
-#[cfg(windows)]
 fn card() -> Result<Shown> {
     let cards = openlto_bridge::cards(false)?;
     if cards.is_empty() {
-        return Ok(Err("No LSI SAS2 card found. Those are the only cards OpenLTO can read the temperature of.".into()));
+        return Ok(Err(if cfg!(windows) {
+            "No LSI SAS2 card found. Those are the only cards OpenLTO can read the temperature of."
+        } else {
+            "No SAS card found that shows its temperature. That takes Linux 7.3 or newer, and an LSI or Broadcom card that uses the mpt3sas driver."
+        }
+        .into()));
     }
     let show = |v: Option<i32>| v.map_or("no sensor".into(), |v| format!("{v} °C"));
     Ok(Ok(cards.iter().map(|(name, t)| format!("{name}: SAS chip {}, card {}\n", show(t.chip), show(t.board))).collect()))
-}
-
-#[cfg(not(windows))]
-fn card() -> Result<Shown> {
-    Ok(Err("OpenLTO can only read the SAS card's temperature on Windows for now.".into()))
 }
 
 fn only_drive() -> Result<Found> {

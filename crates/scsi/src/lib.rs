@@ -10,6 +10,9 @@ pub mod virt;
 mod linux;
 #[cfg(target_os = "linux")]
 mod mpt;
+mod patient;
+#[cfg(target_os = "linux")]
+mod sensor;
 #[cfg(any(windows, test))]
 mod card;
 #[cfg(windows)]
@@ -22,6 +25,8 @@ pub use sense::{key, Sense};
 pub use linux::{discover, SgDevice as Device};
 #[cfg(target_os = "linux")]
 pub use mpt::{ignore_interrupts, CardChannel};
+#[cfg(target_os = "linux")]
+pub use sensor::card_temperatures;
 #[cfg(windows)]
 pub use windows::{card_temperatures, discover, AdapterDevice as Device};
 
@@ -37,7 +42,7 @@ pub struct Temperatures {
     pub board: Option<i32>,
 }
 
-/// A card by the name of its port, such as `Scsi9`, and what it said.
+/// A card and what it said. Its name is the one of its port on Windows, such as `Scsi9`, and its PCI address on Linux.
 pub type Cards = Vec<(String, Temperatures)>;
 
 /// SCSI status bytes.

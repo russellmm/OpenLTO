@@ -185,7 +185,7 @@ fn to_ask<'a>(cards: &[u8], drives: &'a [Found], lost: &[u8]) -> Vec<(u8, Option
 /// then it's better left alone. It has to be false while somebody uses the drive: a drive does one thing at a time, so the
 /// answer would only come once it's done winding.
 pub fn card_temperatures(drive_first: bool) -> Result<crate::Cards> {
-    static CARDS: crate::card::Patient = crate::card::Patient::new(Duration::from_secs(15), Duration::from_secs(8));
+    static CARDS: crate::patient::Patient = crate::patient::Patient::new(Duration::from_secs(15), Duration::from_secs(8));
     CARDS.ask(move || ask_cards(drive_first))
 }
 

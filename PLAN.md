@@ -101,7 +101,7 @@
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
-| Temperature of the SAS card | Windows | LSI SAS2 cards, also while the tape drive is off (since 1.0.10) |
+| Temperature of the SAS card | Done | Also while the tape drive is off. Windows: LSI SAS2 cards (since 1.0.10). Linux 7.3 or newer: from the driver's own sensor in `/sys`, without root (since 1.3.2) |
 | Stops a job if the drive gets too hot | Done | At 57 °C, which is OpenLTO's own limit (HP has none for LTO-6, and wants LTO-5 drives below 65 °C), or when the drive itself warns. It says so in the window from 55 °C |
 | More than one drive | Not yet | |
 | Tape libraries and autoloaders | Not planned | |

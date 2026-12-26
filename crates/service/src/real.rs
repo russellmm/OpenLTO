@@ -42,7 +42,6 @@ impl Door for Computer {
     fn allowed(&self) -> Result<Option<Vec<String>>> {
         openlto_bridge::allowed()
     }
-    #[cfg(windows)]
     fn card(&self, in_use: bool) -> Option<i32> {
         openlto_bridge::cards(in_use).ok()?.first()?.1.chip
     }
