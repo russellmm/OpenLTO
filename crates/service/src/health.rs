@@ -287,7 +287,7 @@ pub fn list(library: &Library) -> String {
     let gb = |n: u64| n as f64 / 1e9;
     let line = |Compared { serial, name, lately: l }: Compared| {
         let written = l.twice.map_or(String::new(), |s| format!("{:.1}% rewritten in {:.0} GB, ", s * 100.0, gb(l.wrote)));
-        let corrected = l.corrections.map_or(String::new(), |c| format!(", {c:.0} of 1,000 pieces corrected in {:.0} GB read", gb(l.read)));
+        let corrected = l.corrections.map_or(String::new(), |c| format!(", {c:.0} of 1,000 data sets corrected in {:.0} GB read", gb(l.read)));
         format!("  {:<11}{} ({}): {written}{} retries{corrected}\n", l.grade.unwrap_or("not known"), name.as_deref().unwrap_or("not in the list"), serial, l.retries)
     };
     compared(library).into_iter().map(line).collect()
