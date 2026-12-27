@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-26, version 1.3.5):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-27, version 1.3.6):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -97,6 +97,7 @@
 | Feature | State | Notes |
 |---|---|---|
 | Temperature, errors, hours of use and the drive's warnings in plain English | Done | |
+| Rewritten, retries and corrected on Overview while a job runs | Done | Since 1.3.6. OpenLTO asks the drive every 30 seconds, and the numbers are for that job and the tape in the drive. Not tried on the real drive yet |
 | The drive's warnings (TapeAlert) during every job, kept with the job and in the tape's history | Done | Since 1.2.2. Many are gone once the tape is out, so OpenLTO asks every 30 seconds and at the end |
 | Whether the drive or a tape was ever too hot | Done | Since 1.2.2, from the records that they keep themselves |
 | The last known condition of the tape in the drive | Done | |

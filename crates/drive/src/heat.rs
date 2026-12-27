@@ -1,7 +1,8 @@
-//! Watching the drive's temperature and its warnings during a long job.
+//! Watching the drive's temperature, its warnings and its error counters during a long job.
 //!
 //! A drive does one thing at a time, so whoever writes or reads the tape has to ask in between.
 
+use crate::health::Counters;
 use crate::{Alert, LogPage};
 use openlto_scsi::{key, opcode, status, Completion, Data, Result, Transport};
 use std::time::{Duration, Instant};
@@ -25,12 +26,24 @@ pub enum Heard {
     Degrees(u64),
     /// All its warnings right now, and none if everything is fine.
     Alerts(Vec<Alert>),
+    /// What it has counted so far. It keeps counting from one job to the next, so only the difference means something.
+    Counted(Counters),
 }
 
 pub type Tell = Box<dyn FnMut(Heard) + Send>;
 
 /// The pages it asks for. Reading them doesn't change anything, not even the warnings.
-const PAGES: [u8; 2] = [0x0D, 0x12];
+const PAGES: [u8; 5] = [0x0D, 0x12, Counters::LIVE[0], Counters::LIVE[1], Counters::LIVE[2]];
+/// For the longest one, the tape's statistics.
+const LONGEST: u16 = 0x2000;
+
+/// What came back for one page.
+enum Said {
+    Page(LogPage),
+    /// About something from before. See [`Watched::ask`].
+    News(Completion),
+    Nothing,
+}
 
 /// Asks the drive how it is between two blocks, before the first one and every 30 seconds after that. And once more at the
 /// end, since some warnings are gone when the tape comes out.
@@ -49,13 +62,23 @@ impl<T: Transport> Watched<T> {
     }
 
     fn look(&mut self) -> Result<Option<Completion>> {
+        let mut counted = Counters::default();
         for n in 0..PAGES.len() {
             if self.silent[n] {
                 continue;
             }
-            if let Some(news) = self.ask(n, Duration::from_secs(60))? {
-                return Ok(Some(news));
+            match self.ask(n, Duration::from_secs(60))? {
+                Said::News(news) => return Ok(Some(news)),
+                Said::Page(page) => match n {
+                    0 => page.degrees().map(Heard::Degrees).into_iter().for_each(&mut self.tell),
+                    1 => page.alerts().map(Heard::Alerts).into_iter().for_each(&mut self.tell),
+                    _ => counted.keep(page),
+                },
+                Said::Nothing => {}
             }
+        }
+        if counted != Counters::default() {
+            (self.tell)(Heard::Counted(counted));
         }
         Ok(None)
     }
@@ -63,12 +86,13 @@ impl<T: Transport> Watched<T> {
     /// A drive reports a block it couldn't write with whatever it's asked next. So if it has news instead of an answer,
     /// that's given back, for whoever sent the command that would have come next. It wasn't sent then. Anything that's only
     /// about the question must never be given back: the block would seem to be written.
-    fn ask(&mut self, n: usize, patience: Duration) -> Result<Option<Completion>> {
-        let mut page = [0u8; 64];
-        let ask = [opcode::LOG_SENSE, 0, 0x40 | PAGES[n], 0, 0, 0, 0, 0, page.len() as u8, 0];
+    fn ask(&mut self, n: usize, patience: Duration) -> Result<Said> {
+        let mut page = vec![0u8; LONGEST as usize];
+        let [high, low] = LONGEST.to_be_bytes();
+        let ask = [opcode::LOG_SENSE, 0, 0x40 | PAGES[n], 0, 0, 0, 0, high, low, 0];
         let c = self.link.execute(&ask, Data::In(&mut page), patience)?;
         if c.sense.is_some_and(|s| s.deferred || s.key == key::UNIT_ATTENTION) {
-            return Ok(Some(Completion { transferred: 0, ..c }));
+            return Ok(Said::News(Completion { transferred: 0, ..c }));
         }
         self.asked = Some(Instant::now());
         match c.sense {
@@ -77,17 +101,12 @@ impl<T: Transport> Watched<T> {
             Some(s) if s.key == key::RECOVERED_ERROR => {}
             Some(s) if s.key == key::ILLEGAL_REQUEST => {
                 self.silent[n] = true;
-                return Ok(None);
+                return Ok(Said::Nothing);
             }
             // Busy, or something's wrong. The command that comes next will tell.
-            _ => return Ok(None),
+            _ => return Ok(Said::Nothing),
         }
-        let said = LogPage::parse(PAGES[n], &page[..c.transferred.min(page.len())]).ok();
-        let heard = said.and_then(|p| if n == 0 { p.degrees().map(Heard::Degrees) } else { p.alerts().map(Heard::Alerts) });
-        if let Some(heard) = heard {
-            (self.tell)(heard);
-        }
-        Ok(None)
+        Ok(LogPage::parse(PAGES[n], &page[..c.transferred.min(page.len())]).map_or(Said::Nothing, Said::Page))
     }
 }
 
@@ -95,7 +114,9 @@ impl<T: Transport> Drop for Watched<T> {
     fn drop(&mut self) {
         // By now, whatever was written is on the tape, or whoever wrote it knows that it isn't.
         if !self.silent[1] && !std::thread::panicking() {
-            let _ = self.ask(1, Duration::from_secs(10));
+            if let Ok(Said::Page(page)) = self.ask(1, Duration::from_secs(10)) {
+                page.alerts().map(Heard::Alerts).into_iter().for_each(&mut self.tell);
+            }
         }
     }
 }
@@ -134,7 +155,12 @@ mod tests {
         v.temperature = 44;
         let heard = Arc::new(Mutex::new(vec![]));
         let hear = heard.clone();
-        let mut w = Watched::new(v, Box::new(move |t| hear.lock().unwrap().push(t)));
+        let counted = Arc::new(Mutex::new(vec![]));
+        let count = counted.clone();
+        let mut w = Watched::new(v, Box::new(move |t| match t {
+            Heard::Counted(c) => count.lock().unwrap().push(c),
+            t => hear.lock().unwrap().push(t),
+        }));
         let (warm, fine) = (Heard::Degrees, Heard::Alerts(vec![]));
         let write = [opcode::WRITE_6, 0, 0, 0, 4, 0];
         // The news that there's another tape reaches the one who writes, and nothing was written yet.
@@ -151,15 +177,21 @@ mod tests {
         assert_eq!(w.execute(&write, Data::Out(b"abcd"), SOON).unwrap().status, status::GOOD);
         assert_eq!(w.execute(&write, Data::Out(b"efgh"), SOON).unwrap().status, status::GOOD);
         assert_eq!(*heard.lock().unwrap(), [warm(44), fine.clone()]);
+        assert_eq!(counted.lock().unwrap().len(), 1);
         assert_eq!(w.execute(&[opcode::REWIND, 0, 0, 0, 0, 0], Data::None, SOON).unwrap().status, status::GOOD);
         w.every = Duration::ZERO;
         w.link.temperature = 60;
+        w.link.retries = [2, 1];
         let mut b = [0u8; 4];
         for expected in [b"abcd", b"efgh"] {
             assert_eq!(w.execute(&[opcode::READ_6, 0, 0, 0, 4, 0], Data::In(&mut b), SOON).unwrap().status, status::GOOD);
             assert_eq!(&b, expected);
         }
         assert_eq!(heard.lock().unwrap()[2..], [warm(60), fine.clone(), warm(60), fine]);
+        // What the drive counted in between.
+        let all = std::mem::take(&mut *counted.lock().unwrap());
+        let wear = all[0].until(all.last().unwrap()).unwrap();
+        assert_eq!((all.len(), wear.write_retries, wear.read_retries), (3, Some(2), Some(1)));
         // A warning that comes at the very end is heard, too, and stays for others who ask.
         heard.lock().unwrap().clear();
         w.link.set_alert(4);
@@ -184,8 +216,8 @@ mod tests {
         let now = |k| Sense::new(k, 0x5D, 0);
         let mut written = 0;
         let odd = [(now(key::RECOVERED_ERROR), true), (now(key::HARDWARE_ERROR), true), (late(key::MEDIUM_ERROR), false), (late(key::RECOVERED_ERROR), false), (now(key::NOT_READY), true)];
-        // About the temperature, and then about the warnings.
-        for (after, (sense, fine)) in odd.into_iter().flat_map(|o| [(0, o), (1, o)]) {
+        // About each of the pages.
+        for (after, (sense, fine)) in odd.into_iter().flat_map(|o| (0..PAGES.len()).map(move |n| (n, o))) {
             w.drive().link.link.fail(Fault { opcode: opcode::LOG_SENSE, after, effect: Effect::Refuse(sense) });
             let said = w.write(b"block");
             assert_eq!(said.is_ok(), fine, "{sense:?}: {said:?}");

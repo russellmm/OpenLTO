@@ -429,6 +429,8 @@ fn a_real_drive_and_its_tapes() {
         }
         std::thread::sleep(Duration::from_millis(5));
     };
+    // And so is what the drive counts. There isn't enough data for more than the retries.
+    assert_eq!(b.ask("job", json!({}))["so_far"], json!({ "twice": null, "retries": 0, "corrections": null }));
     desk.1.store(false, Ordering::SeqCst);
     assert_eq!((&d["temperature"], &d["card"], &d["in_use"], &d["live"]), (&json!(46), &json!(61), &json!(true), &json!(true)), "{d:#}");
     assert_eq!(b.wait()["text"], "Verified");

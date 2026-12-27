@@ -257,6 +257,13 @@ const atHand = t => !t.real || inDrive(t);
 const stranger = () => data.drive?.state === 'ready' && data.drive.tape && !data.tapes.some(t => t.serial === data.drive.tape.serial);
 const STATES = { empty: ['plain', 'No tape in it'], loading: ['run', 'Loading a tape'], cleaning: ['run', 'Cleaning cartridge in it'], ready: ['good', 'Ready'], problem: ['warn', 'Not ready'] };
 const cardLine = d => d?.card == null ? '' : html`<div><dt>SAS card temperature</dt><dd>${d.card} °C</dd></div>`;
+/** What the drive has counted during this job, for the tape that's in it. It asks every 30 seconds. */
+function soFar() {
+  const j = data.job, s = !j?.need && j?.so_far; if (!s) return '';
+  const what = { backup: 'This backup', restore: 'This restore', check: 'This check', copy: 'This copy', test: 'This test' }[j.kind] || 'This job', several = j.kind === 'copy' || data.activity.find(r => r.result === 'run')?.tapes.length > 1;
+  const row = (name, value) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`, writes = ['writing', 'copying'].includes(j.step), reads = ['checking', 'restoring', 'reading'].includes(j.step);
+  return html`<h3 style="margin-top:14px">${what}${several ? ', on this tape' : ' so far'}</h3><dl class="lines">${s.twice != null || writes ? row('Rewritten', s.twice == null ? '–' : share100(s.twice)) : ''}${row('Retries', number(s.retries))}${s.corrections != null || reads ? row('Corrected per 1,000 data sets', s.corrections == null ? '–' : perThousand(s.corrections)) : ''}</dl><p style="margin-top:8px">${see('numbers', 'What do these numbers mean?')}</p>`;
+}
 function driveCard() {
   const d = data.drive, warmth = cardLine(d), say = (title, text) => html`<h2 style="margin-bottom:6px">${title}</h2><p class="soft">${text}</p>${warmth && html`<dl class="lines" style="margin-top:10px">${warmth}</dl>`}`;
   if (!d) return say('Tape drive', 'Checking the drive…');
@@ -265,7 +272,7 @@ function driveCard() {
   if (d.state === 'busy') return say('Tape drive', d.winding ? 'The tape is winding right now. That can take a few minutes.' : 'Another OpenLTO program is using it right now.');
   if (!d.model) return say('The tape drive isn’t answering', d.text);
   const t = d.tape && data.tapes.find(t => t.serial === d.tape.serial), [kind, text] = d.in_use ? ['run', 'Busy'] : STATES[d.state];
-  return html`<div class="row" style="margin-bottom:6px"><h2>Tape drive</h2><span class="push">${tag(kind === 'plain' ? 'tapes' : kind, text)}</span></div><dl class="lines"><div><dt>Tape</dt><dd>${d.tape ? t?.name || d.tape.label || 'Not in your list yet' : 'None'}</dd></div><div><dt>Drive temperature</dt><dd>${d.temperature == null ? 'Not known' : `${d.temperature} °C`}</dd></div>${warmth}<div><dt>Needs cleaning</dt><dd>${{ no: 'No', due: 'Soon', now: 'Yes, now' }[d.cleaning] || 'Not known'}</dd></div></dl><button data-go="drive" style="margin-top:12px;width:100%">${stranger() ? d.tape.kind === 'ltfs' ? 'Add this tape' : 'See this tape' : 'See the drive'}</button>`;
+  return html`<div class="row" style="margin-bottom:6px"><h2>Tape drive</h2><span class="push">${tag(kind === 'plain' ? 'tapes' : kind, text)}</span></div><dl class="lines"><div><dt>Tape</dt><dd>${d.tape ? t?.name || d.tape.label || 'Not in your list yet' : 'None'}</dd></div><div><dt>Drive temperature</dt><dd>${d.temperature == null ? 'Not known' : `${d.temperature} °C`}</dd></div>${warmth}<div><dt>Needs cleaning</dt><dd>${{ no: 'No', due: 'Soon', now: 'Yes, now' }[d.cleaning] || 'Not known'}</dd></div></dl>${soFar()}<button data-go="drive" style="margin-top:12px;width:100%">${stranger() ? d.tape.kind === 'ltfs' ? 'Add this tape' : 'See this tape' : 'See the drive'}</button>`;
 }
 /** The tape in the drive, and what can be done with it. */
 function loaded() {

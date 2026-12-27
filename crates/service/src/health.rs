@@ -63,6 +63,33 @@ impl Whole {
     }
 }
 
+/// How a job is going so far, for the tape that's in the drive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SoFar {
+    /// The share that was written twice. Like `corrections`, it's missing while it would say more about chance.
+    pub twice: Option<f64>,
+    pub retries: u64,
+    /// Stronger corrections for every 1,000 data sets read.
+    pub corrections: Option<f64>,
+}
+
+impl SoFar {
+    pub fn new(w: &Wear) -> SoFar {
+        /// About a GB.
+        const SOME: u64 = 400;
+        SoFar {
+            twice: w.rewrites.filter(|_| w.sets_written >= SOME).map(|p| p / PIECES),
+            retries: w.write_retries.unwrap_or(0) + tries(w.read_retries, w.read_again),
+            corrections: w.corrections.filter(|_| w.sets_read >= SOME),
+        }
+    }
+}
+
+/// The drive counts the same thing in two places.
+fn tries(read_retries: Option<u64>, read_again: Option<u64>) -> u64 {
+    read_retries.unwrap_or(0).max(read_again.unwrap_or(0))
+}
+
 /// By the tape's serial number, the oldest first.
 pub type Health = BTreeMap<String, Vec<Point>>;
 
@@ -127,8 +154,7 @@ impl Point {
     }
 
     fn read_tries(&self) -> u64 {
-        // The drive counts the same thing in two places.
-        self.read_retries.unwrap_or(0).max(self.read_again.unwrap_or(0))
+        tries(self.read_retries, self.read_again)
     }
 }
 
@@ -370,6 +396,14 @@ mod tests {
         let mut t: KnownTape = serde_json::from_value(json!({ "serial": "T", "name": "T", "capacity": 1, "free": 1, "used": { "files": 1, "bytes": 1 }, "made": 0, "written": 1000, "cut_off": false, "real": true })).unwrap();
         t.written = Some(1000);
         notes(&t, points, None, months, today).iter().map(|n| n["kind"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn how_a_job_is_going() {
+        let w = Wear { sets_written: 4000, sets_read: 399, rewrites: Some(1.92), write_retries: Some(2), read_retries: Some(1), read_again: Some(3), corrections: Some(50.0), ..Wear::default() };
+        assert_eq!(SoFar::new(&w), SoFar { twice: Some(0.01), retries: 5, corrections: None });
+        let w = Wear { sets_written: 1, sets_read: 400, ..w };
+        assert_eq!(SoFar::new(&w), SoFar { twice: None, retries: 5, corrections: Some(50.0) });
     }
 
     #[test]

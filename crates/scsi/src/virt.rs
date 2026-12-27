@@ -303,6 +303,8 @@ pub struct VirtualDrive {
     /// Stronger corrections it says it needed for every 1,000 data sets read, and data sets it couldn't write or read.
     pub corrections: u64,
     pub failed: u16,
+    /// How often it says it had to try again, writing and reading.
+    pub retries: [u32; 2],
     read_bytes: u64,
     /// Bytes it was given, and the part it says was left after compressing. It doesn't really compress.
     given: u64,
@@ -388,6 +390,7 @@ impl Default for VirtualDrive {
             rewrites: 0,
             corrections: 0,
             failed: 0,
+            retries: [0; 2],
             read_bytes: 0,
             given: 0,
             squeeze: 1.0,
@@ -865,8 +868,9 @@ impl VirtualDrive {
                     let written = t.partitions.iter().map(|p| p.used).sum::<u64>() / 1_000_000;
                     add(0x00, &[1]);
                     add(0x01, &(t.loads as u32).to_be_bytes());
-                    add(0x03, &0u32.to_be_bytes());
+                    add(0x03, &self.retries[0].to_be_bytes());
                     add(0x04, &self.failed.to_be_bytes());
+                    add(0x08, &self.retries[1].to_be_bytes());
                     add(0x09, &0u16.to_be_bytes());
                     add(0x10, &written.to_be_bytes());
                     add(0x40, format!("{:32}", t.serial).as_bytes());

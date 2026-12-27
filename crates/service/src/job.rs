@@ -4,7 +4,7 @@ pub mod copy;
 pub mod trial;
 
 use crate::library::{NOT_ALL_COMPARED, CHECK_STOPPED, NOTHING_NEW_NOT_VERIFIED, NOT_ALL_VERIFIED, NOT_VERIFIED, PUT_OFF, now, Amounts, KnownJob, KnownTape, Library, OnTape, Record, Tested, Trouble, MOST_PROBLEMS};
-use crate::health::{Point, Whole};
+use crate::health::{Point, SoFar, Whole};
 use crate::catalog::Catalog;
 use crate::previews::{FromTape, Previews};
 use crate::real::{warning, AnyDrive};
@@ -58,6 +58,8 @@ pub struct Now {
     pub copy: u8,
     /// What the drive has warned about since the job began, the way the window shows it.
     pub warnings: Vec<serde_json::Value>,
+    /// What the drive has counted with the tape that's in it now. Nothing for practice tapes.
+    pub so_far: Option<SoFar>,
     /// The tapes it's known to need from the start, besides the first one.
     #[serde(skip)]
     pub tapes: Vec<String>,
@@ -252,6 +254,8 @@ impl Running {
                 }
                 self.warned(tape, alerts);
             }
+            // Only whoever knows where the counters began can say something about them. See `Reporter::listener`.
+            Heard::Counted(_) => {}
         }
     }
 
@@ -448,10 +452,21 @@ impl Reporter {
         packed
     }
 
-    /// For the drive with this tape: hears its temperature and its warnings, and ends the job cleanly if it's too hot.
+    /// For the drive with this tape: hears its temperature, its warnings and what it counts, and ends the job cleanly if it's
+    /// too hot.
     fn listener(&self, tape: &str) -> Tell {
         let (running, tape) = (self.running.clone(), tape.to_string());
-        Box::new(move |heard| running.hear(&tape, heard))
+        let mut first: Option<Counters> = None;
+        self.change(|n| n.so_far = None);
+        Box::new(move |heard| match heard {
+            Heard::Counted(now) => {
+                let so_far = first.get_or_insert_with(|| now.clone()).until(&now).map(|w| SoFar::new(&w));
+                if let Some(n) = lock(&running.now).as_mut() {
+                    n.so_far = so_far;
+                }
+            }
+            heard => running.hear(&tape, heard),
+        })
     }
 
     fn change(&self, f: impl FnOnce(&mut Now)) {

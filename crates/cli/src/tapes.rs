@@ -208,6 +208,7 @@ fn listener() -> openlto_drive::heat::Tell {
                 }
             }
         }
+        Heard::Counted(_) => {}
     })
 }
 
