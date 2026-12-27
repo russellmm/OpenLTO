@@ -1,10 +1,10 @@
-import { open, sleep, lately } from './cdp.mjs'; import fs from 'node:fs';
+import { open, sleep, lately, packed } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = 'F:/Claude/OpenLTO/docs/pictures';
 // node pictures.mjs online: choosing folders, and models from a pretend Hugging Face. Nothing is written.
 // node pictures.mjs after drive health: only these. node pictures.mjs during: only the backup.
 const only = process.argv.slice(3), stamp = Date.now(), copy = (a, b) => fs.cpSync(a, b, { recursive: true });
 async function after() {
-  copy(r + '/B-shown2', `${r}/pic-${stamp}-b`); lately(`${r}/pic-${stamp}-b`);
+  copy(r + '/B-shown2', `${r}/pic-${stamp}-b`); lately(`${r}/pic-${stamp}-b`); packed(`${r}/pic-${stamp}-b`);
   const p = await open({ data: `${r}/pic-${stamp}-b`, tape: r + '/tape1', dsf: 1.5, port: 8796 });
   const s = async (n, code, ms = 700) => { if (only.length && !only.includes(n)) return; await p.js(code); await sleep(ms); await p.shot(`${out}/${n}.png`); console.log(n); };
   await sleep(3500);
@@ -22,7 +22,7 @@ async function after() {
   await p.close();
 }
 async function during() {
-  copy(r + '/A-shown2', `${r}/pic-${stamp}-a`); copy(r + '/A/tape1', `${r}/pic-${stamp}-tape`); lately(`${r}/pic-${stamp}-a`);
+  copy(r + '/A-shown2', `${r}/pic-${stamp}-a`); copy(r + '/A/tape1', `${r}/pic-${stamp}-tape`); lately(`${r}/pic-${stamp}-a`); packed(`${r}/pic-${stamp}-a`);
   const p = await open({ data: `${r}/pic-${stamp}-a`, tape: `${r}/pic-${stamp}-tape`, dsf: 1.5, port: 8797 });
   await sleep(2500);
   await p.js(`CLICKS.new(); await pause(500); opened.add('M:\\\\'); await open('M:\\\\'); await pause(300); pick('M:\\\\Photos', true); pick('M:\\\\Videos', true); plan.name = 'Photos and videos'; draw(); await pause(2000)`);
@@ -33,7 +33,7 @@ async function during() {
 }
 async function online() {
   const { pretendHub } = await import('file:///F:/Claude/OpenLTO/tools/pretend-hub.mjs'), hub = await pretendHub();
-  copy(r + '/A-shown2', `${r}/pic-${stamp}-o`); lately(`${r}/pic-${stamp}-o`);
+  copy(r + '/A-shown2', `${r}/pic-${stamp}-o`); lately(`${r}/pic-${stamp}-o`); packed(`${r}/pic-${stamp}-o`);
   const p = await open({ data: `${r}/pic-${stamp}-o`, tape: r + '/tape1', dsf: 1.5, port: 8798, hub: hub.site });
   await sleep(2500);
   await p.js(`CLICKS.new(); await pause(500); opened.add('M:\\\\'); await open('M:\\\\'); await pause(300); pick('M:\\\\Photos', true); pick('M:\\\\Videos', true); plan.name = 'Photos and videos'; draw(); await pause(3000)`);

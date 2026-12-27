@@ -1,4 +1,4 @@
-import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs'; import { spawn, execFileSync } from 'node:child_process'; import { gzipSync, gunzipSync } from 'node:zlib';
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', root = 'F:/Claude/OpenLTO/target/demo';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 export async function open({ data, tape, port = 8796, w = 1280, h = 800, dsf = 2, speed = '1', hub }) {
@@ -24,4 +24,21 @@ export function lately(folder) {
   const later = Math.round(Date.now() / 1000) - 480 - Math.max(...all.find(([f]) => f.endsWith('activity.json'))[1].map(a => a.ended || a.started));
   const move = v => { if (v && typeof v === 'object') for (const k of Object.keys(v)) if (typeof v[k] === 'number' && ['started', 'ended', 'made', 'written', 'when', 'since'].includes(k) && v[k] > 1e9) v[k] += later; else move(v[k]); };
   for (const [f, v] of all) { move(v); fs.writeFileSync(f, JSON.stringify(v, null, 1)); }
+}
+// A pretend tape doesn't compress anything. This gives the made-up files the sizes on tape that such files usually have.
+export function packed(folder) {
+  const share = (name, n) => /\.jpg$/i.test(name) ? .985 + n % 7 / 1000 : /\.cr3$/i.test(name) ? .91 + n % 9 / 200 : /\.(mov|mp4)$/i.test(name) ? .996 : .55;
+  const rough = { 'Family archive 2005–2018': .93, 'Family archive, copy': .93, 'Video projects': .99, 'Client work 2024': .81, 'Old backup tape': .74 }, file = `${folder}/tapes.json`, tapes = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const t of tapes) {
+    let used = t.used.bytes * (rough[t.name] ?? 1);
+    const b = `${folder}/books/${t.serial}.xml`, book = fs.existsSync(b) ? fs.readFileSync(b, 'utf8') : fs.existsSync(b + '.gz') ? gunzipSync(fs.readFileSync(b + '.gz')).toString() : '';
+    const files = [...book.matchAll(/<file>[\s\S]*?<\/file>/g)].map(([f]) => { const get = n => f.match(new RegExp(`<${n}[^>]*>([^<]*)<`))[1], id = +get('fileuid'); return [id, share(get('name'), id), +get('length')]; }).sort((a, b) => a[0] - b[0]);
+    if (files.length) {
+      let last = 0, text = book.match(/<volumeuuid>(.*?)</)[1] + '\n'; used = 0;
+      for (const [id, s, size] of files) { text += `${id - last} ${Math.round(s * 10000)}\n`; last = id; used += s * size; }
+      fs.writeFileSync(`${folder}/books/${t.serial}.room.gz`, gzipSync(text));
+    }
+    t.free = Math.round(t.capacity - used);
+  }
+  fs.writeFileSync(file, JSON.stringify(tapes, null, 1));
 }

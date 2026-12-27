@@ -1,10 +1,10 @@
 // Goes through OpenLTO like a person would, and keeps a picture of every state plus where the mouse goes.
 //   node record.mjs OUT-FOLDER [choose|live|green|internet|rest]   (without one, all of them, in this order)
 // Only `live` writes anything to a disk: 5 GB, to a practice tape. `green` shows how that one ended.
-import { open, sleep, lately } from './cdp.mjs'; import fs from 'node:fs';
+import { open, sleep, lately, packed } from './cdp.mjs'; import fs from 'node:fs';
 const r = 'F:/Claude/OpenLTO/target/demo', out = process.argv[2], which = process.argv[3], stamp = Date.now();
 fs.mkdirSync(out + '/live', { recursive: true });
-const copy = (a, b) => { fs.cpSync(a, b, { recursive: true }); if (fs.existsSync(`${b}/activity.json`)) lately(b); return b; };
+const copy = (a, b) => { fs.cpSync(a, b, { recursive: true }); if (fs.existsSync(`${b}/activity.json`)) { lately(b); packed(b); } return b; };
 const keep = (name, f) => { fs.writeFileSync(`${out}/${name}.json`, JSON.stringify(f.line)); console.log(name); };
 function film(p, name) {
   const line = []; let n = 0;
@@ -108,16 +108,22 @@ async function rest() {
   fs.writeFileSync(data + '/health.json', JSON.stringify(health));
   const p = await open({ data, tape: r + '/tape1', w: 1280, h: 720, dsf: 1.5, port: 8796 }), f = film(p, 'b');
   await sleep(3000);
-  await p.js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '.scroll:focus-visible{outline:none}' })); go('files'); await pause(7000); view.pictures = true; await narrow({ type: 'Photos', text: '.jpg' }); await pause(2500); await narrow({ type: '', text: '' }); go('overview')`);
+  await p.js(`document.head.append(Object.assign(document.createElement('style'), { textContent: '.scroll:focus-visible{outline:none}' })); await set({ columns: { files: { name: 175, size: 72, took: 72, modified: 90, made: 105, tapes: 150 } } }); go('files'); await pause(7000); view.pictures = true; await narrow({ type: 'Photos', text: '.jpg' }); await pause(2500); view.pictures = false; const d = (await call('files', { text: 'IMG_6210.jpg', most: 5 })).files[0], f = await call('file', { id: d.id }); await narrow({ type: '', text: '', folder: f.folder_id });
+    go('restore'); await pause(900); const b = backups.find(b => b.tape === 'DM26002417'); view.group = b.job; await openPlace(b.tape, b.path + '/M/Photos/2024/Italy'); go('overview')`);
+  f.say('See how large your files are, and how much tape they take');
+  await f.click(by('go', 'files'), { wait: 900, after: .4 }); await f.hold(3, `$('#main table')`);
   f.say('Find any file without putting a tape in');
-  await f.click(by('go', 'files'), { wait: 900, after: .4 });
+  await f.click(`$('.crumbs [data-enter="0"]')`, { wait: 900, after: .4 });
   await f.type(`$('#files')`, 'italy');
+  await f.click(`$('[data-pictures="1"]')`, { wait: 2500, after: .4 });
   await f.hold(1);
   f.say('See which tapes it’s on, and where you keep them');
   await f.click(`$$('.pictures button').find(b => b.textContent.includes('IMG_2119'))`, { wait: 900, after: .4 }); await f.hold(2.6, `$('aside.card')`);
   f.say('Restore a whole backup, a folder or a single file');
   await f.click(`$('.copies [data-copy]')`, { wait: 900, after: .6 });
-  await f.click(by('go', 'restore'), { wait: 1400, after: .4 }); await f.hold(2.4, `$$('#main .card').at(-1)`);
+  await f.click(by('go', 'restore'), { wait: 1400, after: .4 }); await f.hold(1.8, `$$('#main .card').at(-1)`);
+  f.say('What you pick on one screen is checked on the other, too');
+  await f.hold(2.6, `$$('#main .card')[1]`);
   f.say('Keep track of every tape');
   await f.click(by('go', 'tapes'), { wait: 700, after: 1.8 });
   f.say('See early when a tape is wearing out');
