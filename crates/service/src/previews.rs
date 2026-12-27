@@ -14,12 +14,15 @@ use crate::job::Running;
 use crate::{lock, say, Answer};
 use rusqlite::{params, Connection, OptionalExtension as _};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
+/// The files with a picture, or without.
+const LIST: &str = "SELECT key FROM pictures WHERE (jpg IS NOT NULL) = ?";
 /// How large they are at most, on either side.
 const SIDE: u32 = 256;
 const QUALITY: u8 = 78;
@@ -28,6 +31,9 @@ pub const TYPES: &[&str] = &[
     // From here on, videos: see `VIDEOS`.
     ".mov", ".mp4", ".m4v", ".mkv", ".avi", ".mxf", ".mts", ".m2ts", ".mpg", ".mpeg", ".wmv", ".webm",
 ];
+
+/// How long until it looks again for files that had no preview, and couldn't get one. Their drive may be back by then.
+const AGAIN: Duration = Duration::from_secs(60);
 
 /// Where the videos begin in `TYPES`.
 const VIDEOS: usize = 20;
@@ -49,6 +55,11 @@ pub struct Wanted {
 }
 
 impl Wanted {
+    /// Its key, only much shorter.
+    fn sign(&self) -> u64 {
+        sign(&self.key())
+    }
+
     /// The same for every copy of this version, on whichever tape.
     fn key(&self) -> String {
         format!("{}|{}|{}", self.path.to_lowercase(), self.size, self.modified)
@@ -63,8 +74,19 @@ impl Wanted {
     }
 }
 
+fn sign(key: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    key.hash(&mut h);
+    h.finish()
+}
+
 pub struct Previews {
     db: Mutex<Option<Connection>>,
+    /// The files that were tried, by their signs, and whether they have a picture. The window asks every few seconds, and
+    /// finding out from the database means reading all the pictures. It's locked before `db`.
+    tried: Mutex<Option<HashMap<u64, bool>>>,
+    /// The list of files it went through completely, by its number, and when.
+    looked: Mutex<Option<(u64, Instant)>>,
     path: PathBuf,
     busy: AtomicBool,
     /// Somebody turned previews off, or closed the window.
@@ -74,7 +96,7 @@ pub struct Previews {
 impl Previews {
     pub fn new(folder: &Path) -> Previews {
         picture::clean_up(&std::env::temp_dir());
-        Previews { db: Mutex::new(None), path: folder.join("previews.db"), busy: AtomicBool::new(false), stop: AtomicBool::new(false) }
+        Previews { db: Mutex::new(None), tried: Mutex::new(None), looked: Mutex::new(None), path: folder.join("previews.db"), busy: AtomicBool::new(false), stop: AtomicBool::new(false) }
     }
 
     fn with<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Answer<T> {
@@ -86,6 +108,8 @@ impl Previews {
                 // No picture means that there can't be one, so nobody has to try again.
                 c.execute_batch(crate::disk::journal(&self.path))?;
                 c.execute_batch("CREATE TABLE IF NOT EXISTS pictures(key TEXT PRIMARY KEY, jpg BLOB) WITHOUT ROWID;")?;
+                // Without it, listing them means reading all the pictures.
+                c.execute_batch("CREATE INDEX IF NOT EXISTS made ON pictures(jpg IS NOT NULL);")?;
                 Ok(c)
             };
             *db = Some(open().or_else(|e| {
@@ -101,6 +125,25 @@ impl Previews {
         }
         let Some(c) = db.as_ref() else { return Err("The previews can't be opened.".into()) };
         work(c).map_err(say)
+    }
+
+    /// What `tried` says. If it can't be read, that's not kept.
+    fn of_tried<T>(&self, work: impl FnOnce(&mut HashMap<u64, bool>) -> T) -> Option<T> {
+        let mut tried = lock(&self.tried);
+        if tried.is_none() {
+            let read = |c: &Connection| {
+                let mut all = HashMap::new();
+                for made in [false, true] {
+                    let mut find = c.prepare(LIST)?;
+                    for key in find.query_map([made], |r| r.get::<_, String>(0))? {
+                        all.insert(sign(&key?), made);
+                    }
+                }
+                Ok(all)
+            };
+            *tried = Some(self.with(read).ok()?);
+        }
+        tried.as_mut().map(work)
     }
 
     pub fn get(&self, w: &Wanted) -> Option<Vec<u8>> {
@@ -125,22 +168,29 @@ impl Previews {
     }
 
     fn known(&self, w: &Wanted) -> bool {
-        self.with(|c| c.prepare_cached("SELECT 1 FROM pictures WHERE key = ?")?.exists([w.key()])).unwrap_or(true)
+        self.of_tried(|t| t.contains_key(&w.sign())).unwrap_or(true)
     }
 
     fn keep(&self, w: &Wanted, jpg: Option<&[u8]>) -> Answer<()> {
-        self.with(|c| c.execute("INSERT OR REPLACE INTO pictures VALUES(?, ?)", params![w.key(), jpg])).map(drop)
+        let mut tried = lock(&self.tried);
+        self.with(|c| c.execute("INSERT OR REPLACE INTO pictures VALUES(?, ?)", params![w.key(), jpg]))?;
+        if let Some(t) = tried.as_mut() {
+            t.insert(w.sign(), jpg.is_some());
+        }
+        Ok(())
     }
 
     /// With the files that can't have one.
-    fn count(&self) -> i64 {
-        self.with(|c| c.query_row("SELECT count(*) FROM pictures", [], |r| r.get(0))).unwrap_or(0)
+    fn count(&self) -> usize {
+        self.of_tried(|t| t.len()).unwrap_or(0)
     }
 
     /// Removes those of files that aren't on any tape anymore, such as after one was erased.
     fn tidy(&self, catalog: &Catalog) -> Answer<()> {
         let mut keep = HashSet::new();
         catalog.pictures(TYPES, &mut |w| keep.insert(w.key()) || true)?;
+        let mut tried = lock(&self.tried);
+        *tried = None;
         self.with(|c| {
             let all: Vec<String> = c.prepare("SELECT key FROM pictures")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             let t = c.unchecked_transaction()?;
@@ -159,7 +209,7 @@ impl Previews {
 
     /// How many there are, and what they take on the disk.
     pub fn state(&self) -> Value {
-        let count = self.with(|c| c.query_row("SELECT count(jpg) FROM pictures", [], |r| r.get::<_, i64>(0))).unwrap_or(0);
+        let count = self.of_tried(|t| t.values().filter(|made| **made).count()).unwrap_or(0);
         let size = |end: &str| std::fs::metadata(format!("{}{end}", self.path.display())).map_or(0, |m| m.len());
         json!({ "count": count, "bytes": if count == 0 { 0 } else { size("") + size("-wal") }, "busy": self.busy.load(Ordering::SeqCst) })
     }
@@ -167,6 +217,7 @@ impl Previews {
     /// Somebody doesn't want them anymore. What's there stays.
     pub fn rest(&self) {
         self.stop.store(true, Ordering::SeqCst);
+        *lock(&self.looked) = None;
     }
 
     /// Stops for good, and lets go of the database.
@@ -182,12 +233,18 @@ impl Previews {
 
     pub fn clear(&self) -> Answer<()> {
         self.rest();
+        let mut tried = lock(&self.tried);
+        *tried = None;
         self.with(|c| c.execute_batch("DELETE FROM pictures; VACUUM;"))
     }
 
     /// Makes what's missing, in the background. It waits while a tape is in use.
     pub fn make(self: &Arc<Self>, catalog: &Arc<Catalog>, running: &Arc<Running>) {
         self.stop.store(false, Ordering::SeqCst);
+        let changes = catalog.changes();
+        if lock(&self.looked).is_some_and(|(c, when)| c == changes && when.elapsed() < AGAIN) {
+            return;
+        }
         if self.busy.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -197,26 +254,32 @@ impl Previews {
             let _busy = Busy(&me.busy);
             let mut maker = Maker::new();
             // How many of those that are kept still belong to a file on a tape.
-            let mut used = 0;
+            let (mut used, mut through) = (0, true);
             let looked = catalog.pictures(TYPES, &mut |w| {
+                through = false;
                 while running.busy() && !me.stop.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_secs(1));
                 }
                 if me.stop.load(Ordering::SeqCst) {
                     return false;
                 }
+                through = true;
                 if me.known(&w) {
                     used += 1;
                 } else {
                     // One that's gone or changed isn't noted: its drive may only be missing right now.
                     if let Some(path) = w.there() {
                         // If nobody can make any right now, that says nothing about this file.
-                        let Some(jpg) = maker.make(&Job::File(path)) else { return false };
+                        let Some(jpg) = maker.make(&Job::File(path)) else {
+                            through = false;
+                            return false;
+                        };
                         if jpg.is_none() && !from_tape::sure(&openlto_engine::choose::file_type(&w.path)) {
                             return true;
                         }
                         used += 1;
-                        return me.keep(&w, jpg.as_deref()).is_ok();
+                        through = me.keep(&w, jpg.as_deref()).is_ok();
+                        return through;
                     }
                 }
                 true
@@ -224,6 +287,9 @@ impl Previews {
             // Only with nothing going on: a check adds some, and a new list of files may be on its way.
             if looked.is_ok() && !me.stop.load(Ordering::SeqCst) && !catalog.busy() && !running.busy() && me.count() > used {
                 let _ = me.tidy(&catalog);
+            }
+            if looked.is_ok() && through && !me.stop.load(Ordering::SeqCst) {
+                *lock(&me.looked) = Some((changes, Instant::now()));
             }
         });
     }
@@ -645,6 +711,12 @@ mod tests {
         assert_eq!(p.get(&Wanted { path: "d:\\photos\\a.JPG".into(), size: 1, modified: 1 }).unwrap(), b"picture");
         assert!(p.known(&w(2, 1)) && p.get(&w(2, 1)).is_none() && !p.known(&w(1, 2)));
         assert_eq!(p.state()["count"], 1);
+        // Also after a restart, and without going through the pictures for that.
+        let again = Previews::new(&dir);
+        assert!(again.state()["count"] == 1 && again.known(&w(2, 1)) && !again.known(&w(1, 2)));
+        let plan: String = again.with(|c| c.query_row(&format!("EXPLAIN QUERY PLAN {LIST}"), [true], |r| r.get(3))).unwrap();
+        assert!(plan.contains("COVERING INDEX made"), "{plan}");
+        drop(again);
         assert_eq!((p.why_not(&w(1, 1)), p.why_not(&w(2, 1))), (None, Some("failed")));
 
         // Why there's none, for a file that's really there, and for ones that aren't.

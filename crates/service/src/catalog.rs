@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::{hash_map::Entry as Slot, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -152,6 +152,8 @@ pub struct Catalog {
     /// What the places in the Restore screen's basket hold, as it was worked out the last time.
     basket: Mutex<Option<Basket>>,
     busy: AtomicBool,
+    /// How often it was brought up to date since OpenLTO started.
+    changes: AtomicU64,
     /// Why it couldn't be brought up to date the last time.
     trouble: Mutex<Option<String>>,
 }
@@ -163,7 +165,7 @@ const WORTH_IT: i64 = 1000;
 
 impl Catalog {
     pub fn new(folder: &Path) -> Catalog {
-        Catalog { path: folder.join("catalog.db"), picks: Mutex::default(), basket: Mutex::default(), busy: AtomicBool::new(false), trouble: Mutex::default() }
+        Catalog { path: folder.join("catalog.db"), picks: Mutex::default(), basket: Mutex::default(), busy: AtomicBool::new(false), changes: AtomicU64::new(0), trouble: Mutex::default() }
     }
 
     fn open(&self) -> Done<Connection> {
@@ -207,6 +209,11 @@ impl Catalog {
         self.busy.load(Ordering::SeqCst)
     }
 
+    /// Another number means that there may be other files in it now.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::SeqCst)
+    }
+
     /// Brings it up to date in the background, if some tape's list of files has changed.
     pub fn refresh(self: &Arc<Self>, library: &Arc<Library>) {
         if self.busy.swap(true, Ordering::SeqCst) {
@@ -231,6 +238,7 @@ impl Catalog {
             let work = std::panic::AssertUnwindSafe(|| me.update(&library));
             let result = std::panic::catch_unwind(work).unwrap_or(Err(rusqlite::Error::InvalidQuery));
             *lock(&me.trouble) = result.err().map(say);
+            me.changes.fetch_add(1, Ordering::SeqCst);
             me.busy.store(false, Ordering::SeqCst);
         });
     }
