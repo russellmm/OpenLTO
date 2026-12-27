@@ -537,7 +537,7 @@ fn check(o: &mut Options) -> Outcomes {
     stop_on_ctrl_c();
     let mut drive = open(folder.as_deref())?;
     let v = open_any(&mut drive).map_err(say)?;
-    let c = openlto_engine::check(&mut drive, &v, &parts(&path), &mut Lines::new()).map_err(say)?;
+    let c = openlto_engine::check(&mut drive, &v, &[&parts(&path)], &mut Lines::new()).map_err(say)?;
     Ok(say_checked(&c))
 }
 

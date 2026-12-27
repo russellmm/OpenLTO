@@ -59,6 +59,8 @@ pub struct Now {
     pub stopping: bool,
     /// Whether a check follows the writing.
     pub check: bool,
+    /// For a check: it only reads what wasn't verified yet, of one backup or of a tape.
+    pub part: bool,
     /// How much of the tape is wound off its cartridge, from 0 to 1, as far as OpenLTO can guess.
     pub reel: Option<f64>,
     /// The tape it's waiting for.
@@ -613,6 +615,7 @@ fn begin(alone: Alone, running: &Arc<Running>, library: &Arc<Library>, first: No
         name: first.name.clone(),
         tape,
         tape_name: first.tape_name.clone(),
+        part: first.part,
         started: now(),
         result: "run".into(),
         text: "Running".into(),
@@ -925,7 +928,7 @@ impl Backup {
                         end.unproven.push(OnTape { tape: at.serial.clone(), folder: end.folder.clone() });
                     }
                     if let Some(c) = out.checked.as_ref().filter(|c| !c.bad.is_empty()) {
-                        library.found_damaged(&out.volume.index.uuid, on_tape(&c.bad), false);
+                        library.found_damaged(&out.volume.index.uuid, on_tape(&c.bad), |_| false);
                         bad.extend(c.bad.iter().cloned());
                     }
                     match out.end {
@@ -1046,34 +1049,74 @@ fn on_tape(bad: &[Problem]) -> Vec<String> {
     bad.iter().filter_map(|p| p.path.to_str().map(String::from)).collect()
 }
 
+/// What a check reads.
+pub enum Which {
+    Everything,
+    /// What still has to be verified: of one saved backup, or of everything on the tape.
+    Backup(String),
+    Rest,
+}
+
 /// `sights` is for making previews of the photos and videos that don't have one yet, on the way.
-pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, sights: Option<(Arc<Catalog>, Arc<Previews>)>) -> Answer<()> {
+pub fn check(running: &Arc<Running>, library: &Arc<Library>, tape: &str, which: Which, sights: Option<(Arc<Catalog>, Arc<Previews>)>) -> Answer<()> {
     let alone = running.alone()?;
     let known = library.at_hand(tape)?;
-    let first = Now { kind: "check".into(), name: known.name.clone(), tape_name: known.name.clone(), step: "getting-ready".into(), ..Now::default() };
+    let (name, only): (String, Option<Vec<String>>) = match which {
+        Which::Everything => (known.name.clone(), None),
+        Which::Rest => (known.name.clone(), Some(library.parts(tape).into_iter().filter(|p| !p.verified).map(|p| p.folder).collect())),
+        Which::Backup(name) => {
+            let job = library.jobs().into_iter().find(|j| j.name == name).ok_or("That backup isn't in your list anymore.")?;
+            let left = library.to_verify(&job).into_iter().filter(|p| p.tape == tape).map(|p| p.folder).collect();
+            (name, Some(left))
+        }
+    };
+    if only.as_ref().is_some_and(Vec::is_empty) {
+        return Err(format!("There's nothing left to verify on \"{}\".", known.name));
+    }
+    let first = Now { kind: "check".into(), name, tape_name: known.name.clone(), step: "getting-ready".into(), part: only.is_some(), ..Now::default() };
     let serial = tape.to_string();
     begin(alone, running, library, first, tape.into(), move |library, watch| {
         let mut drive = library.insert_for_job(&serial, watch.listener(&serial))?;
         let volume = open_any(&mut drive).map_err(say)?;
-        watch.wind(0.0, library.fill(&serial), crate::library::size_of(&volume.index.root).bytes);
+        let all = crate::library::size_of(&volume.index.root);
+        // Another computer may have erased the tape and used it again.
+        let only: Option<Vec<String>> = only.map(|l| l.into_iter().filter(|f| volume.index.find(&crate::library::names(f)).is_some()).collect());
+        if only.as_ref().is_some_and(Vec::is_empty) {
+            return Err(format!("These files aren't on \"{}\" anymore. Another program or computer changed it.", known.name));
+        }
+        let folders: Vec<Vec<&str>> = only.iter().flatten().map(|f| crate::library::names(f)).collect();
+        let folders: Vec<&[&str]> = folders.iter().map(Vec::as_slice).collect();
+        let mut part = Amount::default();
+        for e in folders.iter().filter_map(|f| volume.index.find(f)) {
+            if let openlto_ltfs::Entry::Dir(d) = e {
+                let size = crate::library::size_of(d);
+                part = Amount { files: part.files + size.files, bytes: part.bytes + size.bytes };
+            }
+        }
+        // If that's everything there is, it's as good as a check of the whole tape.
+        let only = only.as_deref().filter(|_| part.files < all.files);
+        // The newest backup is at the end, and that's mostly the one.
+        let (fill, much) = (library.fill(&serial), if only.is_some() { part.bytes as f64 / all.bytes.max(1) as f64 } else { 1.0 });
+        watch.wind(fill * (1.0 - much), fill * much, if only.is_some() { part.bytes } else { all.bytes });
         let before = counted(&known, &mut drive);
         let mut eyes = sights.map(|(catalog, previews)| FromTape::new(&previews, catalog.for_previews(&serial)));
         let c = match &mut eyes {
-            Some(e) => openlto_engine::check_and_look(&mut drive, &volume, &[], watch, e),
-            None => openlto_engine::check(&mut drive, &volume, &[], watch),
+            Some(e) => openlto_engine::check_and_look(&mut drive, &volume, &folders, watch, e),
+            None => openlto_engine::check(&mut drive, &volume, &folders, watch),
         };
         if let Some(e) = eyes.as_ref().filter(|_| !c.as_ref().is_ok_and(|c| !c.stopped)) {
             e.give_up();
         }
         drop(eyes);
         let read = c.as_ref().map_or(0, |c| c.good.bytes + c.unknown.bytes);
-        watch.wear(&known, &mut drive, &before, 0, read, c.as_ref().map_or(Whole::No, |c| Whole::new(!c.stopped, c.unknown.files + c.bad.len() as u64)));
+        watch.wear(&known, &mut drive, &before, 0, read, c.as_ref().map_or(Whole::No, |c| Whole::new(!c.stopped && only.is_none(), c.unknown.files + c.bad.len() as u64)));
         let c = c.map_err(say)?;
         let (result, text) = after_check(&c);
-        library.found_damaged(&volume.index.uuid, on_tape(&c.bad), !c.stopped);
+        let read = |p: &str| only.as_ref().is_none_or(|l| l.iter().any(|f| p.strip_prefix(f.as_str()).is_some_and(|r| r.starts_with('/'))));
+        library.found_damaged(&volume.index.uuid, on_tape(&c.bad), |p| !c.stopped && read(p));
         // Whatever OpenLTO wrote has a checksum.
         if c.bad.is_empty() && !c.stopped {
-            library.now_verified(&serial, &volume.index);
+            library.now_verified(&serial, &volume.index, only);
         }
         if volume.state == State::CutOff {
             library.learn(&serial, &mut drive, volume)?;
@@ -1183,7 +1226,7 @@ pub fn restore(running: &Arc<Running>, library: &Arc<Library>, picks: Vec<(Strin
             watch.before = Amount { files: done.files + skipped, bytes: done.bytes };
             unknown += r.unknown;
             stopped |= r.stopped;
-            library.found_damaged(uuid, r.damaged, false);
+            library.found_damaged(uuid, r.damaged, |_| false);
             problems.extend(r.problems);
         }
         problems.extend(fetch.finish());

@@ -234,9 +234,17 @@ impl Service {
                     let mut v = json!(j);
                     v["copies"] = json!(l.copies(j));
                     v["elsewhere"] = json!(j.elsewhere());
+                    // The tapes with files of it that weren't read back yet.
+                    let mut left: Vec<String> = l.to_verify(j).into_iter().map(|p| p.tape).collect();
+                    left.dedup();
+                    v["to_verify"] = json!(left);
                     v
                 }).collect::<Vec<_>>(),
-                "tapes": l.tapes(),
+                "tapes": l.tapes().iter().map(|t| {
+                    let mut v = json!(t);
+                    v["verified"] = json!(l.verified_state(&t.serial));
+                    v
+                }).collect::<Vec<_>>(),
                 "activity": l.activity().iter().enumerate().map(|(i, r)| {
                     let mut v = json!(r);
                     // The Overview screen tells about the newest one.
@@ -380,7 +388,12 @@ impl Service {
             "check" => {
                 self.catalog.refresh(l);
                 let sights = l.settings().previews.then(|| (self.catalog.clone(), self.previews.clone()));
-                job::check(&self.running, l, &text(&args, "tape")?, sights).map(|()| Value::Null)
+                let which = match (args["backup"].as_str(), args["rest"] == true) {
+                    (Some(name), _) => job::Which::Backup(name.into()),
+                    (None, true) => job::Which::Rest,
+                    (None, false) => job::Which::Everything,
+                };
+                job::check(&self.running, l, &text(&args, "tape")?, which, sights).map(|()| Value::Null)
             }
             // Only reads.
             "check_drive" => {

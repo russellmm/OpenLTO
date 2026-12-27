@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/2e0019e6-bd1b-42b0-a60d-3c9ef8f39240
 - Run a saved backup again, and only new and changed files are added. A tape fills up over time, and can hold several different backups.
 - Continue on another tape when one is full. OpenLTO keeps enough of each tape free for its list of files, so each one can still be read on its own.
 - Keep a second copy on another tape, and see at a glance which copy is behind.
-- Verify a backup right away, or write it today and check the tape another day.
+- Verify a backup right away, or write it today and click "Verify" another day. OpenLTO then only reads what hasn't been verified yet, and always shows which backups and tapes are verified.
 - Set a schedule, or have a backup start when you insert its tape.
 - See at a glance which backups need attention, and when the next one runs.
 - While a backup runs, see its current and average speed, the time left for copying and for verifying, and the file it's at.

@@ -130,7 +130,7 @@ impl Safe {
     fn look(&self, folder: &Path, catalog: &Catalog, library: &Library, stop: &dyn Fn() -> bool) -> Answer<Vec<Found>> {
         let on_tape: HashMap<String, Vec<OnTape>> = catalog.below(&folder.display().to_string())?;
         let known = library.verified_runs();
-        let verified = |tape: &str, run: &str, made: i64| known.runs.contains(&(tape.to_string(), run.to_string())) || known.whole.get(tape).is_some_and(|t| *t >= made);
+        let verified = |tape: &str, run: &str, _: i64| known.contains(&(tape.to_string(), run.to_string()));
         let mut all = vec![];
         walk(folder, stop, &mut |path, m| {
             self.seen.fetch_add(1, Ordering::Relaxed);

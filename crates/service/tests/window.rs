@@ -497,6 +497,59 @@ fn only_what_was_read_back_is_green() {
 }
 
 #[test]
+fn one_backup_is_verified_later() {
+    let b = Bench::new("verify");
+    let tape = b.tape("Daily");
+    let run = |name: &str, from: &str| {
+        b.ask("backup", json!({ "name": name, "wanted": { "include": [b.at(from)] }, "tape": tape, "check": false }));
+        b.wait()
+    };
+    let all = || b.ask("everything", json!({}));
+    let state = || {
+        let v = all()["tapes"][0]["verified"].clone();
+        (v["all"].as_u64().unwrap(), v["left"].as_u64().unwrap(), v["damaged"].as_u64().unwrap())
+    };
+    let left = |name: &str| all()["jobs"].as_array().unwrap().iter().find(|j| j["name"] == name).unwrap()["to_verify"].clone();
+    assert!(all()["tapes"][0]["verified"].is_null());
+    let first = run("Things", "in");
+    run("Small", "in/sub");
+    fs::write(b.dir.join("in/new.txt"), "new").unwrap();
+    let more = run("Things", "in");
+    assert_eq!((state(), left("Things"), left("Small")), ((3, 3, 0), json!([tape]), json!([tape])));
+
+    // Both runs of it, and nothing else on the tape.
+    b.ask("check", json!({ "tape": tape, "backup": "Things" }));
+    let r = b.wait();
+    let of = |r: &Value| r["done"]["files"].as_u64().unwrap();
+    assert_eq!((&r["kind"], &r["name"], &r["tape_name"], &r["part"], &r["text"], of(&r)), (&json!("check"), &json!("Things"), &json!("Daily"), &json!(true), &json!("Verified"), of(&first) + of(&more)));
+    assert_eq!((state(), left("Things"), left("Small")), ((3, 1, 0), json!([]), json!([tape])));
+    let green = |name: &str| all()["activity"].as_array().unwrap().iter().filter(|r| r["kind"] == "backup" && r["name"] == name).all(|r| r["result"] == "good" && r["checked"] == true);
+    assert!(green("Things") && !green("Small"));
+    assert!(b.refused("check", json!({ "tape": tape, "backup": "Things" })).contains("nothing left to verify"));
+    assert!(b.refused("check", json!({ "tape": tape, "backup": "Other" })).contains("isn't in your list"));
+
+    // A tape's own name in the history changes with it. A backup's doesn't, even if it's the same.
+    run("Daily", "in/sub");
+    b.ask("check", json!({ "tape": tape, "backup": "Daily" }));
+    b.wait();
+    b.ask("rename_tape", json!({ "tape": tape, "name": "Weekly" }));
+    assert_eq!((&all()["activity"][0]["name"], &all()["activity"][0]["tape_name"]), (&json!("Daily"), &json!("Weekly")));
+
+    // Whatever is left on the tape.
+    b.ask("check", json!({ "tape": tape, "rest": true }));
+    let r = b.wait();
+    assert_eq!((&r["name"], &r["part"], &r["result"]), (&json!("Weekly"), &json!(true), &json!("good")));
+    assert!(green("Small"));
+    assert_eq!(state(), (4, 0, 0));
+    assert!(all()["tapes"][0]["verified"]["when"].as_i64().unwrap() >= first["started"].as_i64().unwrap());
+    assert!(b.refused("check", json!({ "tape": tape, "rest": true })).contains("nothing left to verify"));
+    // All of it can always be read again.
+    b.ask("check", json!({ "tape": tape }));
+    let r = b.wait();
+    assert_eq!((&r["part"], &r["result"]), (&json!(false), &json!("good")));
+}
+
+#[test]
 fn only_what_is_new_or_changed() {
     let b = Bench::new("changes");
     let tape = b.tape("Daily");
@@ -1778,9 +1831,14 @@ fn checking_several_tapes_later() {
     // In any order, also after renaming one.
     check("REAL2");
     assert_eq!(said(&big), is("Backed up, not verified", false, &["REAL1"]));
+    let left = |tape: &str| b.ask("everything", json!({}))["tapes"].as_array().unwrap().iter().find(|t| t["serial"] == tape).unwrap()["verified"]["left"].clone();
+    assert_eq!((left("REAL1"), left("REAL2")), (json!(1), json!(0)));
     b.ask("rename_tape", json!({ "tape": "REAL1", "name": "First" }));
-    check("REAL1");
+    put("REAL1");
+    b.ask("check", json!({ "tape": "REAL1", "backup": "Big" }));
+    assert_eq!(b.wait()["text"], "Verified");
     assert_eq!(said(&big), is("Verified", true, &[]));
+    assert_eq!((left("REAL1"), left("REAL2")), (json!(0), json!(0)));
 
     // What it builds on wasn't verified, so it isn't green, although every new file was read back on both tapes.
     (3..15).for_each(|i| fs::remove_file(b.dir.join(format!("in/{i:02}.bin"))).unwrap());

@@ -245,7 +245,7 @@ fn check(library: &Arc<Library>, watch: &mut Reporter, t: Transfer, to: &KnownTa
     let sure = c.as_ref().is_ok_and(|c| !c.stopped && c.bad.is_empty());
     watch.wear(to, &mut d, &before, 0, c.as_ref().map_or(0, |c| c.good.bytes), Whole::new(sure, 0));
     let c = c.map_err(say)?;
-    library.found_damaged(&v.index.uuid, super::on_tape(&c.bad), !c.stopped);
+    library.found_damaged(&v.index.uuid, super::on_tape(&c.bad), |_| !c.stopped);
     let (n, bad) = (t.problems.len() as u64, c.bad.len() as u64);
     let (result, text) = match (bad, watch.stop(), n) {
         (b, ..) if b > 0 => ("bad", format!("{} damaged on the new tape", files(b))),

@@ -132,6 +132,9 @@ pub struct Record {
     pub folder: String,
     /// Every file was read back and matched.
     pub checked: bool,
+    /// For a check: it only read what one backup still needed, and has the name of that. Or what the whole tape still needed.
+    #[serde(default)]
+    pub part: bool,
     /// For a backup: where files of it are that weren't read back yet, or files from earlier that it builds on.
     #[serde(default)]
     pub unproven: Vec<OnTape>,
@@ -269,11 +272,12 @@ impl Default for Settings {
     }
 }
 
-/// See [`Library::verified_runs`].
-pub struct VerifiedRuns {
-    /// The tape, and the backup's folder on it.
-    pub runs: HashSet<(String, String)>,
-    pub whole: HashMap<String, i64>,
+/// What one run of a backup wrote to one tape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// Its folder on the tape.
+    pub folder: String,
+    pub verified: bool,
 }
 
 pub struct Library {
@@ -764,7 +768,7 @@ impl Library {
         for r in lock(&self.activity).iter_mut().filter(|r| r.ended.is_none_or(|e| e >= since)) {
             if r.tape == serial {
                 let was = std::mem::replace(&mut r.tape_name, name.clone());
-                if r.kind == "check" && r.name == was {
+                if r.kind == "check" && !r.part && r.name == was {
                     r.name = name.clone();
                 }
             }
@@ -1026,10 +1030,11 @@ impl Library {
 
     /// Remembers damaged files, so that the next backup writes them again. `all` says that the whole tape was read, so
     /// whatever was thought to be damaged before and isn't in there is fine.
-    pub fn found_damaged(&self, volume: &str, paths: impl IntoIterator<Item = String>, all: bool) {
+    /// `again` says which files were just read, so that they aren't damaged anymore unless they're in `paths`.
+    pub fn found_damaged(&self, volume: &str, paths: impl IntoIterator<Item = String>, again: impl Fn(&str) -> bool) {
         let mut d = lock(&self.damaged);
         let before = d.get(volume).cloned().unwrap_or_default();
-        let mut now = if all { BTreeSet::new() } else { before.clone() };
+        let mut now: BTreeSet<String> = before.iter().filter(|p| !again(p)).cloned().collect();
         now.extend(paths);
         if now != before {
             d.insert(volume.into(), now);
@@ -1262,17 +1267,81 @@ impl Library {
         left
     }
 
-    /// The whole tape was read back and matched. A backup is verified now if nothing of it is left anywhere else that wasn't.
-    /// `holds` is the list of files on the tape: if it was erased since a backup, this says nothing about that one.
-    pub fn now_verified(&self, tape: &str, holds: &Index) {
+    /// Where a saved backup has files that still have to be read back, on the tapes OpenLTO knows.
+    pub fn to_verify(&self, job: &KnownJob) -> Vec<OnTape> {
+        let mut left: Vec<OnTape> = vec![];
+        for p in [&job.tape, &job.second].into_iter().filter(|t| !t.is_empty()).flat_map(|t| self.unproven(&job.name, t)) {
+            let there = || self.tape(&p.tape).is_ok() && self.kept_book(&p.tape).is_some_and(|b| Self::find(&b, &p.folder).is_some());
+            if !p.folder.is_empty() && !left.contains(&p) && there() {
+                left.push(p);
+            }
+        }
+        left
+    }
+
+    /// Every backup's folder on a tape, and whether what's in it was read back and matched. The ones without files don't count.
+    pub fn parts(&self, tape: &str) -> Vec<Part> {
+        // A practice tape is always there to be asked, if the list kept on this computer was lost.
+        let practice = self.tape(tape).is_ok_and(|t| !t.real);
+        let Some(book) = self.kept_book(tape).or_else(|| practice.then(|| self.book(tape).ok()).flatten()) else { return vec![] };
+        let Some(Entry::Dir(top)) = book.root.entries.get(TOP) else { return vec![] };
+        let name = lock(&self.tapes).iter().find(|t| t.serial == tape).map(|t| t.name.clone()).unwrap_or_default();
+        let whole = self.read_whole(tape);
+        let all = lock(&self.activity);
+        let runs: Vec<&Record> = all.iter().filter(|r| r.kind == "backup").collect();
+        let left: HashSet<&str> = runs.iter().flat_map(|r| &r.unproven).filter(|p| p.tape == tape).map(|p| p.folder.as_str()).collect();
+        let mut parts = vec![];
+        for (job, dir) in &top.entries {
+            let Entry::Dir(dir) = dir else { continue };
+            for (run, d) in &dir.entries {
+                let Entry::Dir(d) = d else { continue };
+                if !has_files(d) {
+                    continue;
+                }
+                let (folder, made) = (format!("{TOP}/{job}/{run}"), d.times.created.seconds);
+                let its = |r: &&&Record| r.folder == folder && r.tape == tape || r.started <= made && r.ended.is_none_or(|e| made <= e) && (r.tape == tape || r.tapes.contains(&name)) && openlto_engine::backup::job_folder(&r.name).is_some_and(|j| j == *job);
+                let verified = whole.is_some_and(|w| w >= made) || !left.contains(folder.as_str()) && match runs.iter().find(its) {
+                    // With several tapes, the ones that weren't read back are in `unproven`.
+                    Some(r) => r.result != "run" && (r.checked || !r.unproven.is_empty()),
+                    // The history only goes back so far.
+                    None => all.len() >= MOST_ACTIVITY,
+                };
+                parts.push(Part { folder, verified });
+            }
+        }
+        parts
+    }
+
+    /// When a whole tape was read back the last time, with everything as it should be.
+    fn read_whole(&self, tape: &str) -> Option<i64> {
+        lock(&self.health).get(tape)?.iter().filter(|p| p.sure && matches!(p.kind.as_str(), "check" | "copy")).map(|p| p.when).max()
+    }
+
+    /// For the window: how many of a tape's backups there are, how many weren't read back yet, how many of its files are known
+    /// to be damaged, and when something on it was verified the last time. Nothing if there are no backups on it.
+    pub fn verified_state(&self, tape: &str) -> Option<Value> {
+        let parts = self.parts(tape);
+        if parts.is_empty() {
+            return None;
+        }
+        let damaged = self.kept_book(tape).and_then(|b| lock(&self.damaged).get(&b.uuid).map(BTreeSet::len)).unwrap_or(0);
+        let when = lock(&self.activity).iter().filter(|r| r.tape == tape && r.checked && r.done.files > 0 && matches!(r.kind.as_str(), "backup" | "check" | "copy")).filter_map(|r| r.ended).max();
+        Some(json!({ "all": parts.len(), "left": parts.iter().filter(|p| !p.verified).count(), "damaged": damaged, "when": when.or(self.read_whole(tape)) }))
+    }
+
+    /// The whole tape was read back and matched, or `only` some folders on it. A backup is verified now if nothing of it is
+    /// left anywhere else that wasn't. `holds` is the list of files on the tape: if it was erased since a backup, this says
+    /// nothing about that one.
+    pub fn now_verified(&self, tape: &str, holds: &Index, only: Option<&[String]>) {
+        let read = |folder: &str| only.is_none_or(|l| l.iter().any(|f| f == folder));
         for r in lock(&self.activity).iter_mut().filter(|r| r.kind == "backup" && r.result != "run") {
             if r.unproven.is_empty() {
                 // From before 1.0.13, or without anything new to write. With several tapes, nobody knows which were read back.
-                if r.tape != tape || r.tapes.len() > 1 || !still_there(holds, r) {
+                if r.tape != tape || r.tapes.len() > 1 || !still_there(holds, r) || !read(&r.folder) {
                     continue;
                 }
             } else {
-                r.unproven.retain(|p| p.tape != tape || Self::find(holds, &p.folder).is_none());
+                r.unproven.retain(|p| p.tape != tape || !read(&p.folder) || Self::find(holds, &p.folder).is_none());
                 if !r.unproven.is_empty() {
                     continue;
                 }
@@ -1288,11 +1357,10 @@ impl Library {
         self.save_activity();
     }
 
-    /// What was read back and matched: single backups, and whole tapes with the time of that.
-    pub fn verified_runs(&self) -> VerifiedRuns {
-        let runs = lock(&self.activity).iter().filter(|r| r.kind == "backup" && r.checked && r.result != "run" && !r.folder.is_empty()).map(|r| (r.tape.clone(), r.folder.clone())).collect();
-        let whole = lock(&self.health).iter().filter_map(|(t, points)| Some((t.clone(), points.iter().filter(|p| p.sure && matches!(p.kind.as_str(), "check" | "copy")).map(|p| p.when).max()?))).collect();
-        VerifiedRuns { runs, whole }
+    /// What was read back and matched: the tapes, and the backups' folders on them.
+    pub fn verified_runs(&self) -> HashSet<(String, String)> {
+        let tapes: Vec<String> = lock(&self.tapes).iter().map(|t| t.serial.clone()).collect();
+        tapes.into_iter().flat_map(|t| self.parts(&t).into_iter().filter(|p| p.verified).map(move |p| (t.clone(), p.folder))).collect()
     }
 
     fn save_activity(&self) {
@@ -1309,6 +1377,13 @@ impl Library {
         *lock(&self.settings) = new.clone();
         self.save("settings.json", &new)
     }
+}
+
+fn has_files(d: &Dir) -> bool {
+    d.entries.values().any(|e| match e {
+        Entry::Dir(d) => has_files(d),
+        Entry::File(_) => true,
+    })
 }
 
 /// Whether a tape still has what this backup put on it.

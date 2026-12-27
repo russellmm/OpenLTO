@@ -274,7 +274,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     }
     let mut early = None;
     if job.check && !watch.stop() && stored.bytes <= SMALL {
-        early = Some(session.look(|drive, volume| check(drive, volume, &refs(&folder), watch))?);
+        early = Some(session.look(|drive, volume| check(drive, volume, &[&refs(&folder)], watch))?);
     }
     watch.step("Finishing the tape");
     // Also if checking went wrong. The tape has to be fine whatever comes of that.
@@ -282,7 +282,7 @@ fn locked<T: Transport>(w: &mut Writer<'_, T>, job: &Job, plan: &Plan, watch: &m
     let checked = match early {
         Some(c) => c?,
         None if !job.check || watch.stop() => return Ok(Outcome { folder, end, stored, frozen: queue.frozen(), packed, problems, checked: None, volume }),
-        None => check(w.drive(), &volume, &refs(&folder), watch)?,
+        None => check(w.drive(), &volume, &[&refs(&folder)], watch)?,
     };
     // Without its list of files, a tape is hard to use, so that has to come back right too.
     watch.step("Checking the list of files");
@@ -378,14 +378,14 @@ pub struct Checked {
 }
 
 /// Every file in a folder on the tape, in the order they're on it.
-pub(crate) fn files_in<'v>(volume: &'v Volume, folder: &[&str]) -> Result<Vec<(Vec<&'v str>, &'v File)>> {
+pub(crate) fn files_in<'v>(volume: &'v Volume, folders: &[&[&str]]) -> Result<Vec<(Vec<&'v str>, &'v File)>> {
     let mut files: Vec<(Vec<&str>, &File)> = vec![];
-    let tidy: Vec<String> = folder.iter().map(|n| name::tidy(n)).collect();
-    if !folder.is_empty() && volume.index.find(folder).is_none() {
-        return Err(Error::Refused(format!("There's no \"{}\" on this tape.", folder.join("/"))));
+    let tidy: Vec<Vec<String>> = folders.iter().map(|f| f.iter().map(|n| name::tidy(n)).collect()).collect();
+    if let Some(gone) = folders.iter().find(|f| !f.is_empty() && volume.index.find(f).is_none()) {
+        return Err(Error::Refused(format!("There's no \"{}\" on this tape.", gone.join("/"))));
     }
     volume.index.walk(&mut |path, e| {
-        let inside = path.len() >= tidy.len() && path.iter().zip(&tidy).all(|(a, b)| a == b);
+        let inside = tidy.is_empty() || tidy.iter().any(|t| path.len() >= t.len() && path.iter().zip(t).all(|(a, b)| a == b));
         if let Entry::File(f) = e {
             if inside {
                 files.push((path.to_vec(), f));
@@ -432,14 +432,16 @@ impl std::io::Write for Past<'_> {
 }
 
 /// Reads every file in a folder on the tape, and compares it with its checksum. Writes nothing anywhere.
-pub fn check<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folder: &[&str], watch: &mut dyn Watch) -> Result<Checked> {
-    check_and_look(drive, volume, folder, watch, &mut Closed)
+///
+/// `folders` are the ones to read, by the names in their paths. Without any, it's everything.
+pub fn check<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folders: &[&[&str]], watch: &mut dyn Watch) -> Result<Checked> {
+    check_and_look(drive, volume, folders, watch, &mut Closed)
 }
 
 /// The same, for somebody who wants to see some of the files on their way.
-pub fn check_and_look<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folder: &[&str], watch: &mut dyn Watch, eyes: &mut dyn Eyes) -> Result<Checked> {
+pub fn check_and_look<T: Transport>(drive: &mut Drive<T>, volume: &Volume, folders: &[&[&str]], watch: &mut dyn Watch, eyes: &mut dyn Eyes) -> Result<Checked> {
     watch.step("Checking");
-    let files = files_in(volume, folder)?;
+    let files = files_in(volume, folders)?;
     let mut done = Checked::default();
     let mut progress = Progress { all_files: files.len() as u64, all_bytes: files.iter().map(|(_, f)| f.length).sum(), ..Progress::default() };
     // The tape may wind for a minute before the first file comes.
