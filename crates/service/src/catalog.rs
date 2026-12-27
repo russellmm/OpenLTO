@@ -5,7 +5,7 @@
 
 use crate::previews::Wanted;
 use crate::room::Room;
-use crate::library::{names, Library};
+use crate::library::{names, Library, View};
 use crate::{lock, say, Answer};
 use openlto_engine::backup::{ORIGIN, TOP};
 use openlto_engine::choose::{file_type, whole_folder};
@@ -15,7 +15,7 @@ use openlto_ltfs::{Dir, Entry, Index, Time};
 use rusqlite::{params, params_from_iter, types::Value as Sql, Connection, OptionalExtension as _, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{hash_map::Entry as Slot, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,6 +81,33 @@ pub struct Check {
     wish: Option<Wish>,
     /// The serial number of the tape in the drive, which is the first choice among copies that are the same.
     drive: String,
+    /// Unchecks everything in these places instead, because the Restore screen has them now.
+    places: Vec<Place>,
+    /// What's picked on the Restore screen.
+    basket: Vec<Place>,
+}
+
+/// A file or folder on a tape, as the Restore screen shows it: in a backup that only holds changes, with everything it had.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Place {
+    pub tape: String,
+    pub path: String,
+}
+
+/// Places, and what they hold.
+type Basket = (Vec<Place>, Arc<Vec<Under>>);
+/// A backup, and the places in it by their paths there.
+type Seen = (View, HashMap<String, Vec<usize>>);
+
+/// A copy of a file that a place holds.
+struct Under {
+    file: i64,
+    folder: i64,
+    run: i64,
+    /// Which of the places.
+    place: usize,
+    /// The place is that file, and not a folder around it.
+    itself: bool,
 }
 
 /// What somebody picked to restore. It's kept here, because it can be every file there is.
@@ -122,6 +149,8 @@ struct Test {
 pub struct Catalog {
     path: PathBuf,
     picks: Mutex<Picks>,
+    /// What the places in the Restore screen's basket hold, as it was worked out the last time.
+    basket: Mutex<Option<Basket>>,
     busy: AtomicBool,
     /// Why it couldn't be brought up to date the last time.
     trouble: Mutex<Option<String>>,
@@ -134,7 +163,7 @@ const WORTH_IT: i64 = 1000;
 
 impl Catalog {
     pub fn new(folder: &Path) -> Catalog {
-        Catalog { path: folder.join("catalog.db"), picks: Mutex::default(), busy: AtomicBool::new(false), trouble: Mutex::default() }
+        Catalog { path: folder.join("catalog.db"), picks: Mutex::default(), basket: Mutex::default(), busy: AtomicBool::new(false), trouble: Mutex::default() }
     }
 
     fn open(&self) -> Done<Connection> {
@@ -152,6 +181,7 @@ impl Catalog {
                     facts(&t)?;
                     // Numbers in the old one meant other files.
                     *lock(&self.picks) = Picks::default();
+                    *lock(&self.basket) = None;
                     t.pragma_update(None, "user_version", VERSION)?;
                 }
                 _ => return Ok(None),
@@ -245,6 +275,7 @@ impl Catalog {
         t.commit()?;
         // It works without that, too. Somebody may be reading right now.
         let _ = tighten(&db);
+        *lock(&self.basket) = None;
         // What's gone from the tapes can't be picked anymore.
         let mut picks = lock(&self.picks);
         if !picks.files.is_empty() {
@@ -370,17 +401,18 @@ impl Catalog {
     }
 
     /// Files and folders, as the screen shows them.
-    pub fn files(&self, wish: &Wish, library: &Library) -> Answer {
+    pub fn files(&self, wish: &Wish, basket: &[Place], library: &Library) -> Answer {
         if let Some(t) = lock(&self.trouble).as_ref() {
             return Err(format!("OpenLTO couldn't update its list of files: {t}"));
         }
-        self.look(wish, library).map_err(|e| format!("OpenLTO couldn't read its list of files: {}", say(e)))
+        self.look(wish, basket, library).map_err(|e| format!("OpenLTO couldn't read its list of files: {}", say(e)))
     }
 
-    fn look(&self, wish: &Wish, library: &Library) -> Done<Value> {
+    fn look(&self, wish: &Wish, basket: &[Place], library: &Library) -> Done<Value> {
         // From before looking. An update that ends in the meantime isn't in this answer, so the screen has to ask again.
         let busy = self.busy();
         let db = self.open()?;
+        let held = self.basket_holds(&db, basket, library)?;
         // All of it from one moment. Otherwise the folders could be from before an update, and the totals from after it.
         let db = db.unchecked_transaction()?;
         let mut crumbs = vec![];
@@ -399,20 +431,33 @@ impl Catalog {
         let mut find = db.prepare(&format!("{with}SELECT f.id, f.name, f.size, f.modified, f.made, f.latest, d.path, f.took FROM files f JOIN folders d ON d.id = f.folder WHERE {test} ORDER BY {} LIMIT {most}", order(wish)))?;
         let mut files: Vec<Value> = find.query_map(params_from_iter(&values), |r| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "size": r.get::<_, i64>(2)?, "modified": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "latest": r.get::<_, bool>(5)?, "folder": r.get::<_, String>(6)?, "took": r.get::<_, Option<i64>>(7)? })))?.collect::<Done<_>>()?;
         let picks = lock(&self.picks);
-        // How many of the files in the list are picked, also of those that aren't shown.
-        let picked = if picks.files.is_empty() {
-            0
-        } else if flat {
-            let mut ids = db.prepare(&format!("{with}SELECT f.id FROM files f WHERE {test}"))?;
-            let ids = ids.query_map(params_from_iter(&values), |r| r.get::<_, i64>(0))?;
-            ids.filter(|id| id.as_ref().is_ok_and(|id| picks.files.contains_key(id))).count() as i64
-        } else if folder == 0 {
-            picks.files.len() as i64
-        } else {
-            picks.folders.get(&folder).copied().unwrap_or(0)
+        // What's picked on the Restore screen counts too. Files in a folder that's picked there can't be unchecked here.
+        let of = |some: &mut dyn Iterator<Item = &Under>| -> Done<Picks> {
+            let mut p = Picks { files: some.map(|u| (u.file, Pick { folder: u.folder, latest: true, copies: vec![(u.run, 0)] })).collect(), ..Picks::default() };
+            p.count(&db)?;
+            Ok(p)
         };
+        let there = of(&mut held.iter().filter(|u| !picks.files.contains_key(&u.file)))?;
+        let fixed = of(&mut held.iter().filter(|u| !u.itself))?;
+        // How many of the files in the list are picked, also of those that aren't shown.
+        let many = |all: &[&Picks]| -> Done<i64> {
+            Ok(if all.iter().all(|p| p.files.is_empty()) {
+                0
+            } else if flat {
+                let mut ids = db.prepare(&format!("{with}SELECT f.id FROM files f WHERE {test}"))?;
+                let ids = ids.query_map(params_from_iter(&values), |r| r.get::<_, i64>(0))?;
+                ids.filter(|id| id.as_ref().is_ok_and(|id| all.iter().any(|p| p.files.contains_key(id)))).count() as i64
+            } else if folder == 0 {
+                all.iter().map(|p| p.files.len() as i64).sum()
+            } else {
+                all.iter().filter_map(|p| p.folders.get(&folder)).sum()
+            })
+        };
+        let (picked, stuck) = (many(&[&picks, &there])?, many(&[&fixed])?);
         for f in &mut files {
-            f["picked"] = json!(f["id"].as_i64().is_some_and(|id| picks.files.contains_key(&id)));
+            let is_in = |p: &Picks| f["id"].as_i64().is_some_and(|id| p.files.contains_key(&id));
+            let (on, held) = (is_in(&picks) || is_in(&there), is_in(&fixed));
+            (f["picked"], f["held"]) = (json!(on), json!(held));
             f["tapes"] = json!(tapes.query_map([f["id"].as_i64()], |r| r.get::<_, String>(0))?.collect::<Done<Vec<_>>>()?);
         }
         let row = |r: &rusqlite::Row<'_>| Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "files": r.get::<_, i64>(2)?, "bytes": r.get::<_, i64>(3)?, "made": r.get::<_, i64>(4)? / 1000, "tapes": serde_json::from_str::<Value>(&r.get::<_, String>(5)?).unwrap_or_default(), "path": r.get::<_, String>(6)?, "took": r.get::<_, Option<i64>>(7)? }));
@@ -428,7 +473,11 @@ impl Catalog {
             };
             db.prepare(&format!("{FOLDER} WHERE parent = ? ORDER BY {order} {way}, key LIMIT {MOST_SHOWN}"))?.query_map([folder], row)?.collect::<Done<_>>()?
         };
-        folders.iter_mut().for_each(|d| d["picked"] = json!(d["id"].as_i64().and_then(|id| picks.folders.get(&id)).unwrap_or(&0)));
+        for d in &mut folders {
+            let among = |p: &Picks| d["id"].as_i64().and_then(|id| p.folders.get(&id)).copied().unwrap_or(0);
+            let (on, held) = (among(&picks) + among(&there), among(&fixed));
+            (d["picked"], d["held"]) = (json!(on), json!(held > 0 && json!(held) == d["files"]));
+        }
         drop(picks);
         let here = db.query_row(&format!("{FOLDER} WHERE id = ?"), [folder], row).optional()?;
         let fact = |name: &str| -> Done<Value> {
@@ -439,7 +488,7 @@ impl Catalog {
         let tapes = library.tape_names();
         let read: HashSet<String> = db.prepare("SELECT serial FROM tapes WHERE volume <> ''")?.query_map([], |r| r.get(0))?.collect::<Done<_>>()?;
         let unread: Vec<&String> = tapes.iter().filter(|(serial, _)| !read.contains(*serial)).map(|(_, name)| name).collect();
-        Ok(json!({ "unread": unread, "busy": busy, "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "took": took, "picked": picked, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
+        Ok(json!({ "unread": unread, "busy": busy, "flat": flat, "crumbs": crumbs, "here": here, "folders": folders, "files": files, "count": count, "bytes": bytes, "took": took, "picked": picked, "held": stuck > 0 && stuck == count, "basket": self.basket(&db, &tapes)?, "types": types, "all": all, "tapes": tapes }))
     }
 
     /// Checks or unchecks files, and says what's picked then.
@@ -447,6 +496,25 @@ impl Catalog {
         let damaged = library.damaged();
         let work = || -> Done<Value> {
             let db = self.open()?;
+            if !c.places.is_empty() {
+                let gone: HashSet<(i64, i64)> = self.under(&db, library, &c.places, true)?.into_iter().map(|u| (u.file, u.run)).collect();
+                let mut picks = lock(&self.picks);
+                for (file, run) in gone {
+                    if let Some(p) = picks.files.get_mut(&file) {
+                        p.copies.retain(|(r, _)| *r != run);
+                    }
+                }
+                picks.count(&db)?;
+                drop(picks);
+                return self.basket(&db, &library.tape_names());
+            }
+            let held = self.basket_holds(&db, &c.basket, library)?;
+            // The places in the basket that have nothing left when this is unchecked.
+            let mut dropped = vec![];
+            let mut drop_all = |off: &dyn Fn(&Under) -> bool| {
+                let kept: HashSet<usize> = held.iter().filter(|u| !off(u)).map(|u| u.place).collect();
+                dropped = held.iter().map(|u| u.place).filter(|p| !kept.contains(p)).collect::<BTreeSet<_>>().into_iter().collect();
+            };
             let mut picks = lock(&self.picks);
             // Which copies there are to choose from, the newest first.
             let (mut with, mut test, mut values) = (String::new(), "f.id = ?".to_string(), vec![Sql::from(c.file)]);
@@ -458,9 +526,11 @@ impl Catalog {
                     if let Some(p) = picks.files.get_mut(&c.file) {
                         p.copies.retain(|(run, _)| *run != c.run);
                     }
+                    drop_all(&|u| (u.file, u.run) == (c.file, c.run));
                 } else {
-                    let ids: Vec<i64> = db.prepare(&format!("{with}SELECT f.id FROM files f WHERE {test}"))?.query_map(params_from_iter(&values), |r| r.get(0))?.collect::<Done<_>>()?;
+                    let ids: HashSet<i64> = db.prepare(&format!("{with}SELECT f.id FROM files f WHERE {test}"))?.query_map(params_from_iter(&values), |r| r.get(0))?.collect::<Done<_>>()?;
                     ids.iter().for_each(|id| drop(picks.files.remove(id)));
+                    drop_all(&|u| ids.contains(&u.file));
                 }
             } else {
                 if c.run != 0 {
@@ -487,8 +557,10 @@ impl Catalog {
                     let bad = !damaged.is_empty() && damaged.contains(&(r.get(6)?, on_the_tape(&r.get::<_, String>(7)?, &r.get::<_, String>(8)?)));
                     Ok(Copy { file: r.get(0)?, folder: r.get(1)?, run: r.get(2)?, size: r.get(3)?, modified: r.get(4)?, latest: r.get(9)?, here: r.get_ref(5)?.as_str().is_ok_and(|s| s == c.drive), bad })
                 })?;
+                // What's picked on the Restore screen comes anyway.
+                let there: HashSet<i64> = held.iter().filter(|u| c.run == 0 || c.run == u.run).map(|u| u.file).collect();
                 let mut choose = |of: &mut Vec<Copy>| {
-                    if let Some(first) = of.iter().find(|c| !c.bad).or(of.first()) {
+                    if let Some(first) = of.iter().find(|c| !c.bad).or(of.first()).filter(|c| !there.contains(&c.file)) {
                         let best = of.iter().find(|c| c.here && !c.bad && (c.size, c.modified) == (first.size, first.modified)).unwrap_or(first);
                         let p = picks.files.entry(best.file).or_insert_with(|| Pick { folder: best.folder, latest: best.latest, copies: vec![] });
                         // Somebody who picked an older version before wants that one.
@@ -510,9 +582,96 @@ impl Catalog {
             }
             picks.count(&db)?;
             drop(picks);
-            self.basket(&db, &library.tape_names())
+            let mut now = self.basket(&db, &library.tape_names())?;
+            now["dropped"] = json!(dropped);
+            Ok(now)
         };
         work().map_err(say)
+    }
+
+    /// How many of the files that were picked on the Files screen each of these places holds.
+    pub fn picked_in(&self, places: &[Place], library: &Library) -> Answer {
+        let count = || -> Done<Vec<u64>> {
+            let mut all = vec![0; places.len()];
+            self.under(&self.open()?, library, places, true)?.iter().for_each(|u| all[u.place] += 1);
+            Ok(all)
+        };
+        count().map(|n| json!(n)).map_err(say)
+    }
+
+    fn basket_holds(&self, db: &Connection, basket: &[Place], library: &Library) -> Done<Arc<Vec<Under>>> {
+        if basket.is_empty() {
+            return Ok(Arc::default());
+        }
+        if let Some((_, all)) = lock(&self.basket).as_ref().filter(|(of, _)| of == basket) {
+            return Ok(all.clone());
+        }
+        let all = Arc::new(self.under(db, library, basket, false)?);
+        if !self.busy() {
+            *lock(&self.basket) = Some((basket.to_vec(), all.clone()));
+        }
+        Ok(all)
+    }
+
+    /// The copies of files in these places, or only those that were picked on the Files screen.
+    fn under(&self, db: &Connection, library: &Library, places: &[Place], only_picked: bool) -> Done<Vec<Under>> {
+        let mut picked: HashMap<i64, HashSet<i64>> = HashMap::new();
+        if only_picked {
+            for (file, p) in &lock(&self.picks).files {
+                p.copies.iter().for_each(|(run, _)| picked.entry(*run).or_default().extend([*file]));
+            }
+            if picked.is_empty() {
+                return Ok(vec![]);
+            }
+        }
+        // Several places are mostly in the same backup.
+        let mut views: HashMap<(&str, String), Seen> = HashMap::new();
+        for (i, p) in places.iter().enumerate() {
+            // A tape that was removed in the meantime has nothing.
+            let Ok((top, inside)) = library.split(&p.tape, &p.path) else { continue };
+            let view = match views.entry((&p.tape, top)) {
+                Slot::Occupied(o) => o.into_mut(),
+                Slot::Vacant(v) => {
+                    let Ok(view) = library.view(&p.tape, &v.key().1) else { continue };
+                    v.insert((view, HashMap::new()))
+                }
+            };
+            view.1.entry(inside).or_default().push(i);
+        }
+        let mut find = db.prepare("SELECT r.id FROM runs r JOIN tapes t ON t.id = r.tape WHERE t.volume = ? AND r.path = ?")?;
+        let mut whole = db.prepare("SELECT c.file, c.at, f.folder FROM copies c JOIN files f ON f.id = c.file WHERE c.run = ?")?;
+        let mut one = db.prepare("SELECT c.file, c.at, f.folder FROM copies c JOIN files f ON f.id = c.file WHERE c.run = ?1 AND c.file = ?2")?;
+        let mut all = vec![];
+        for (view, wanted) in views.values() {
+            for (n, (volume, path)) in view.runs.iter().enumerate() {
+                let Some(run) = find.query_row([volume, path], |r| r.get::<_, i64>(0)).optional()? else { continue };
+                let mut look = |r: &rusqlite::Row<'_>| -> Done {
+                    let (file, at, folder): (i64, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+                    let mut found: Vec<(usize, bool)> = wanted.get(&at).into_iter().flatten().map(|p| (*p, true)).collect();
+                    let above = at.match_indices('/').map(|(i, _)| &at[..i]).chain([""]);
+                    found.extend(above.filter_map(|a| wanted.get(a)).flatten().map(|p| (*p, false)));
+                    // A later backup may have a newer version, or the file may be gone there.
+                    if !found.is_empty() && view.shows(n, &at) {
+                        all.extend(found.into_iter().map(|(place, itself)| Under { file, folder, run, place, itself }));
+                    }
+                    Ok(())
+                };
+                if only_picked {
+                    for file in picked.get(&run).into_iter().flatten() {
+                        let mut rows = one.query([run, *file])?;
+                        while let Some(r) = rows.next()? {
+                            look(r)?;
+                        }
+                    }
+                } else {
+                    let mut rows = whole.query([run])?;
+                    while let Some(r) = rows.next()? {
+                        look(r)?;
+                    }
+                }
+            }
+        }
+        Ok(all)
     }
 
     /// What's picked: how much, from which tapes, and each file as long as there aren't too many.
@@ -592,12 +751,17 @@ impl Catalog {
     }
 
     /// One file, with everything that's known about each copy. The newest comes first.
-    pub fn file(&self, id: i64, library: &Library) -> Answer {
+    pub fn file(&self, id: i64, basket: &[Place], library: &Library) -> Answer {
         let damaged = library.damaged();
         let names: HashMap<String, String> = library.tape_names();
         let picked: Vec<i64> = lock(&self.picks).files.get(&id).map(|p| p.copies.iter().map(|c| c.0).collect()).unwrap_or_default();
         let look = || -> Done<Option<Value>> {
             let db = self.open()?;
+            let all = self.basket_holds(&db, basket, library)?;
+            let held: HashMap<i64, bool> = all.iter().filter(|u| u.file == id).fold(HashMap::new(), |mut m, u| {
+                *m.entry(u.run).or_default() |= !u.itself;
+                m
+            });
             let found = db.query_row("SELECT f.name, d.path, f.type, f.spread, f.latest, d.id FROM files f JOIN folders d ON d.id = f.folder WHERE f.id = ?", [id], |r| {
                 Ok(json!({ "id": id, "name": r.get::<_, String>(0)?, "folder": r.get::<_, String>(1)?, "type": r.get::<_, String>(2)?, "spread": r.get::<_, i64>(3)?, "latest": r.get::<_, bool>(4)?, "folder_id": r.get::<_, i64>(5)? }))
             });
@@ -609,7 +773,7 @@ impl Catalog {
                     let path = on_the_tape(&run, &at);
                     let id: i64 = r.get(10)?;
                     let bad = damaged.contains(&(r.get(9)?, path.clone()));
-                    Ok(json!({ "tape_name": names.get(&serial), "tape": serial, "real": r.get::<_, bool>(1)?, "job": r.get::<_, String>(3)?, "made": r.get::<_, i64>(4)? / 1000, "size": r.get::<_, i64>(5)?, "took": r.get::<_, Option<i64>>(11)?, "modified": r.get::<_, i64>(6)?, "latest": r.get::<_, bool>(7)?, "path": path, "damaged": bad, "run": id, "picked": picked.contains(&id) }))
+                    Ok(json!({ "tape_name": names.get(&serial), "tape": serial, "real": r.get::<_, bool>(1)?, "job": r.get::<_, String>(3)?, "made": r.get::<_, i64>(4)? / 1000, "size": r.get::<_, i64>(5)?, "took": r.get::<_, Option<i64>>(11)?, "modified": r.get::<_, i64>(6)?, "latest": r.get::<_, bool>(7)?, "path": path, "damaged": bad, "run": id, "picked": picked.contains(&id) || held.contains_key(&id), "held": held.get(&id).is_some_and(|h| *h) }))
                 })?
                 .collect::<Done<_>>()?;
             file["copies"] = json!(copies);

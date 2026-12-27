@@ -133,7 +133,24 @@ function closing() {
 
 /* ---------- restoring ---------- */
 async function browse() {
-  try { backups = await call('backups'); opening = false; taken = await call('picked_files'); if (!view.group && backups.length) view.group = view.by === 'tape' ? backups[0].tape_name : backups[0].job; draw(); } catch (e) { fail(e); }
+  try { backups = await call('backups'); opening = false; taken = await call('picked_files'); await countTook(); if (!view.group && backups.length) view.group = view.by === 'tape' ? backups[0].tape_name : backups[0].job; draw(); } catch (e) { fail(e); }
+}
+/** How many files each of these has that were picked on the Files screen. */
+async function tookIn(tape, entries) {
+  const places = entries.map(e => ({ tape: e.tape ?? tape, path: e.path }));
+  if (!taken.files || !places.length) return new Map();
+  const n = await call('picked_in', { places });
+  return new Map(places.map((p, i) => [keyOf(p.tape, p.path), n[i]]).filter(p => p[1]));
+}
+/** The same for the list that's on the screen. */
+async function countTook() {
+  const list = view.query.trim() ? found?.hits : shown?.entries;
+  try { const n = await tookIn(shown?.tape, list || []); if (list === (view.query.trim() ? found?.hits : shown?.entries)) took = n; } catch (e) { fail(e); }
+}
+/** What's picked on the Restore screen, or unchecked there, isn't picked a second time on the Files screen. */
+function untake(places) {
+  places.forEach(p => took.delete(keyOf(p.tape, p.path)));
+  if (taken.files || taking) take({ on: false, places });
 }
 /** Opens a folder on a tape. Folders that only hold one other folder are passed through. */
 let going = 0;
@@ -145,7 +162,9 @@ async function openPlace(tape, path) {
     if (run && path === run.path) while (c.entries.length === 1 && !c.entries[0].file) { path = c.entries[0].path; names.set(path, c.entries[0].name); c = await call('contents', { tape, path }); }
     // Somebody clicked another one in the meantime.
     if (mine !== going) return;
-    shown?.entries.forEach(e => names.set(e.path, e.name));
+    const n = await tookIn(tape, c.entries);
+    if (mine !== going) return;
+    took = n; shown?.entries.forEach(e => names.set(e.path, e.name));
     const parts = path.split('/'), from = run ? run.path.split('/').length : 1, trail = [];
     for (let n = from; n <= parts.length; n++) { const p = parts.slice(0, n).join('/'); trail.push({ path: p, name: n === from && run ? run.job : names.get(p) || (n === from + 1 && /^[A-Z]$/.test(parts[n - 1]) ? parts[n - 1] + ':' : parts[n - 1]) }); }
     shown = { tape, path, trail, ...c }; view.query = ''; $('#query') && ($('#query').value = '');
@@ -156,7 +175,7 @@ let typing;
 function later(work) { clearTimeout(typing); typing = setTimeout(work, 250); }
 /** Finds nothing if it doesn't work, and says why. */
 const looked_ = (name, text) => call(name, { text }).catch(e => { fail(e); return { hits: [], count: 0 }; });
-const search = () => later(async () => { const q = view.query; if (!q.trim()) return; const r = await looked_('search', q); if (q === view.query) { found = r; draw(); } });
+const search = () => later(async () => { const q = view.query; if (!q.trim()) return; const r = await looked_('search', q); if (q === view.query) { found = r; await countTook(); draw(); } });
 const find = () => later(async () => { const q = view.find; if (!q.trim()) return; const r = await looked_('find', q); if (q === view.find) { hits = r; draw(); } });
 
 /* ---------- clicks ---------- */
@@ -184,7 +203,7 @@ const CLICKS = {
   by: v => { view.by = v; view.group = backups.length ? v === 'tape' ? backups[0].tape_name : backups[0].job : ''; draw(); }, group: v => { view.group = view.group === v ? '' : v; draw(); },
   place: (v, d) => openPlace(d.on, v), drop: v => { basketOf.delete(v); draw(); },
   choose: async () => { const f = await call('choose_folder'); if (f) { view.folder = f; const at = $('#folder'); if (at) at.value = f; draw(); } },
-  restore: () => start('restore', { picks: [...basketOf.values()].map(p => ({ tape: p.tape, path: p.path })), files: taken.files > 0, to: view.to === 'folder' ? view.folder.trim() : null, existing: view.existing }).then(ok => { if (ok) { basketOf.clear(); taken = nothing(); } }),
+  restore: () => start('restore', { picks: [...basketOf.values()].map(p => ({ tape: p.tape, path: p.path })), files: taken.files > 0, to: view.to === 'folder' ? view.folder.trim() : null, existing: view.existing }).then(ok => { if (ok) { basketOf.clear(); taken = nothing(); took = new Map(); } }),
   untakeall: () => take({ on: false, wish: { below: true } }), widths: () => set({ columns: {} }),
   warned: v => { const r = data.activity.find(r => r.id === +v); if (r) dialog(html`<h2>${r.name}</h2><p>The drive gave ${warningsOf(r).length === 1 ? 'a warning' : 'these warnings'} during this job, on ${day(r.started)}.</p><div class="tested">${warningsOf(r).map(w => note(w.level, html`<b>${w.what}</b> ${w.advice}`))}</div>${r.checked ? html`<p class="soft">Your files are fine: they were read back and verified.</p>` : ''}<div class="row"><button class="go" data-close>Done</button></div>`); },
   problems: async v => { try { const r = data.activity.find(r => r.id === +v), l = await call('problems', { id: +v }); list(r.name, r.problem_count > l.length ? `The first ${number(l.length)} of ${count(r.problem_count, 'file')} that had a problem.` : `${count(r.problem_count)} had a problem.${r.text === 'Stopped early' || r.result === 'bad' ? '' : ' Everything else went fine.'}`, ['File', 'What happened'], troubles(l)); } catch (e) { fail(e); } },
@@ -204,7 +223,7 @@ document.addEventListener('input', async e => {
     const from = found?.hits.find(h => h.path === d.get && h.tape === d.on) || shown?.entries.find(h => h.path === d.get);
     if (!t.checked) basketOf.delete(keyOf(d.on, d.get));
     else restoreToo(d.on, from);
-    draw();
+    untake([{ tape: d.on, path: d.get }]); draw();
   } else if (t.name === 'copyway') {
     $$('[data-way]').forEach(e => { e.hidden = e.dataset.way !== t.value; });
     // What can't be seen isn't checked either: an impossible number there would keep the copy from starting.
@@ -226,7 +245,7 @@ const ALL = {
     // There are more than the list shows, so it's the folder itself.
     else if (shown.count > shown.entries.length) restoreToo(shown.tape, { name: shown.trail.at(-1).name, path: shown.path, size: shown.size });
     else shown.entries.forEach(e => restoreToo(shown.tape, e));
-    draw();
+    untake(hits ? hits.map(e => ({ tape: e.tape, path: e.path })) : [{ tape: shown.tape, path: shown.path }]); draw();
   },
   types: on => { (sum?.types || []).forEach(({ type }) => on ? plan.types.delete(type) : plan.types.add(type)); recount(); },
   folders: on => { treeList().forEach(e => pick(e.path, on)); },

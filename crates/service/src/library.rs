@@ -1005,6 +1005,25 @@ impl Library {
         Ok(self.whole(serial, &run.join("/"))?.map(|h| (h, parts.split_off(3))))
     }
 
+    /// The backup's folder that a path on a tape is in, or nothing if it isn't in a backup, and the path inside it.
+    pub fn split(&self, serial: &str, path: &str) -> Answer<(String, String)> {
+        let parts = names(path);
+        let run = parts.get(..3).filter(|p| p[0] == TOP);
+        let depth = match run.map(|r| Ok::<_, String>(matches!(self.book(serial)?.find(r), Some(Entry::Dir(_))))).transpose()? {
+            Some(true) => 3,
+            _ => 0,
+        };
+        Ok((parts[..depth].join("/"), parts[depth..].join("/")))
+    }
+
+    /// What the Restore screen shows for a backup.
+    pub fn view(&self, serial: &str, run: &str) -> Answer<View> {
+        Ok(match self.within(serial, run)? {
+            Some((whole, _)) => View { runs: whole.runs.iter().map(|r| (r.volume.clone(), r.path.join("/"))).collect(), whole: Some(whole) },
+            None => View { runs: vec![(self.book(serial)?.uuid.clone(), run.into())], whole: None },
+        })
+    }
+
     /// Remembers damaged files, so that the next backup writes them again. `all` says that the whole tape was read, so
     /// whatever was thought to be damaged before and isn't in there is fine.
     pub fn found_damaged(&self, volume: &str, paths: impl IntoIterator<Item = String>, all: bool) {
@@ -1304,6 +1323,19 @@ fn still_there(holds: &Index, r: &Record) -> bool {
 
 fn join(path: &str, name: &str) -> String {
     if path.is_empty() { name.into() } else { format!("{path}/{name}") }
+}
+
+/// The backups whose files a backup shows, by volume and folder: more than one if it only holds changes.
+pub struct View {
+    pub runs: Vec<(String, String)>,
+    whole: Option<Arc<History>>,
+}
+
+impl View {
+    /// Whether it's this one's copy of a file that's shown.
+    pub fn shows(&self, run: usize, at: &str) -> bool {
+        self.whole.as_ref().is_none_or(|h| matches!(h.files.find(&names(at)), Some(Kept::File { run: r, .. }) if *r == run))
+    }
 }
 
 /// The names in a path on a tape.

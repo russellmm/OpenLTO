@@ -109,7 +109,7 @@ dialog .bar{background:var(--tint)}dialog .bar i{background:var(--brand)}
 @media(max-width:560px){.filters{grid-template-columns:minmax(0,1fr)}}
 /* Lists of files and folders are close together, so that more of them fit. */
 .tight{font-size:14px;line-height:1.35}.tight th{padding-bottom:4px}.tight td{padding-top:2px;padding-bottom:2px;height:26px}.tight td .file{gap:7px}.tight .i,.tree .i,.branches .i{width:17px;height:17px}.tight small,.tree small{font-size:12.5px}
-.tight input[type=checkbox],.tree input[type=checkbox]{width:15px;height:15px}.beside-name{display:flex;flex-wrap:wrap;gap:0 9px;align-items:baseline}
+.tight input[type=checkbox],.tree input[type=checkbox]{width:15px;height:15px}.beside-name{display:flex;flex-wrap:wrap;gap:0 9px;align-items:baseline}[data-grid=restore] .beside-name,[data-grid=search] .beside-name{overflow-wrap:anywhere;min-width:110px}
 .lines.close>*{padding:3px 0;font-size:14px;line-height:1.35}
 .lines dt small{display:block;font-weight:400;max-width:52ch}
 /* tools */

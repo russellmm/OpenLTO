@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-26, version 1.3.4, on Windows still 1.2.3):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-26, version 1.3.5):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 510 GB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -139,6 +139,8 @@ Tests with a real drive and real tapes:
 - [x] A model of 114 GB, more than fits in the memory for downloads, verified. Nothing of it was written to a disk (2026-12-25).
 - [x] A model of 510 GB with two files of 101 GB, which are larger than the memory for downloads. Verified, and nothing of it was written to a disk (2026-12-25).
 - [x] The earlier start of 1.1.1 with a quick connection, on a real tape: writing began after a minute and a half instead of four and a half (2026-12-25).
+- [x] A tape written on Linux with blocks of 512 KB, read on Windows: a file of 1.3 GB restored and verified (2026-12-26).
+- [ ] A tape written on Windows, read on Linux.
 - [ ] A slow connection that lets the memory run empty, on a real tape.
 - [ ] Two copies of a backup on two real tapes.
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.

@@ -288,6 +288,7 @@ function loaded() {
 let backups = [], opening = true, shown = null, found = null; // every backup on the tapes, the open folder, the search results
 const basketOf = new Map(); // tape and path → what was picked
 const keyOf = (tape, path) => `${tape}|${path}`;
+let took = new Map(); // how many files each line of the list has that were picked on the Files screen
 function branches() {
   const groups = new Map(), by = view.by === 'tape' ? b => b.tape_name : b => b.job;
   backups.forEach(b => groups.set(by(b), [...groups.get(by(b)) || [], b]));
@@ -303,9 +304,9 @@ function holders() {
   for (const p of basketOf.values()) for (let path = p.path, i; (i = path.lastIndexOf('/')) > 0;) { path = path.slice(0, i); const k = keyOf(p.tape, path); if (all.has(k)) break; all.add(k); }
   return all;
 }
-const markOf = (tape, path, some) => basketOf.has(keyOf(tape, path)) || covered(tape, path) ? 'on' : some.has(keyOf(tape, path)) ? 'some' : 'off';
+const markOf = (tape, e, some) => { const k = keyOf(tape, e.path), n = took.get(k); return basketOf.has(k) || covered(tape, e.path) || n && n >= e.size.files ? 'on' : n || some.has(k) ? 'some' : 'off'; };
 function pickRow(tape, e, where, some) {
-  const mark = markOf(tape, e.path, some), above = mark === 'on' && !basketOf.has(keyOf(tape, e.path));
+  const mark = markOf(tape, e, some), above = covered(tape, e.path);
   return html`<tr data-key="${tape}${e.path}"><td><input type="checkbox" data-get="${e.path}" data-on="${tape}" data-mark="${mark}" aria-label="Restore ${e.name}" ${mark === 'on' ? raw('checked') : ''} ${above ? raw('disabled') : ''}></td><td><span class="file">${icon(e.file ? 'file' : 'folder')}<span class="beside-name">${e.file ? e.name : html`<button class="link plain" data-place="${e.path}" data-on="${tape}">${e.name}</button>`}${where ? html`<small>${where}</small>` : ''}</span></span></td>${where ? '' : html`<td class="soft hide num">${day(e.when)}</td>`}<td class="num">${size(e.size.bytes)}</td></tr>`;
 }
 function listing() {
@@ -315,11 +316,11 @@ function listing() {
     if (!found) return html`<p class="soft empty">Searching…</p>`;
     if (!found.count) return html`<p class="soft empty">No file or folder on your tapes matches that. Try a shorter word.</p>`;
     const run = e => backups.find(b => b.tape === e.tape && within2(e.path, b.path)), newest = [...found.hits].sort((a, b) => (run(b)?.when ?? 0) - (run(a)?.when ?? 0));
-    return html`<div class="row" style="margin-bottom:10px"><h2>Search results</h2><span class="soft push">${number(found.count)} found</span></div>${table(box(newest.map(e => markOf(e.tape, e.path, some)), found.count > newest.length ? `Select the first ${number(newest.length)}` : 'Select all'), newest.map(e => pickRow(e.tape, e, html`${pathOf(place(e))} · Changed ${day(e.when)}. In ${run(e)?.job ?? e.tape_name}${run(e) ? `, ${when(run(e).when)}` : ''}`, some)), found.count > found.hits.length ? `Showing the first ${found.hits.length}. Type more of the name to narrow it down.` : '', false)}`;
+    return html`<div class="row" style="margin-bottom:10px"><h2>Search results</h2><span class="soft push">${number(found.count)} found</span></div>${table(box(newest.map(e => markOf(e.tape, e, some)), found.count > newest.length ? `Select the first ${number(newest.length)}` : 'Select all'), newest.map(e => pickRow(e.tape, e, html`${pathOf(place(e))} · Changed ${day(e.when)}. In ${run(e)?.job ?? e.tape_name}${run(e) ? `, ${when(run(e).when)}` : ''}`, some)), found.count > found.hits.length ? `Showing the first ${found.hits.length}. Type more of the name to narrow it down.` : '', false)}`;
   }
   if (!shown) return html`<p class="soft empty">${opening ? '' : backups.length ? 'Pick a backup on the left, or search for a file by name.' : 'Once you’ve made a backup, you can look through it here.'}</p>`;
   const run = backups.find(b => b.tape === shown.tape && within2(shown.path, b.path));
-  return html`<div class="crumbs">${shown.trail.map((c, i) => html`${i ? icon('right') : ''}<button class="link" data-place="${c.path}" data-on="${shown.tape}">${c.name}</button>`)}<span class="soft push">${count(shown.count, 'item')}</span></div>${run?.changes_only ? html`<p class="soft" style="margin-bottom:10px">This backup only wrote what had changed, but you’re seeing everything as it was at the time.</p>` : ''}${shown.missing != null ? note('warn', `This backup depends on an earlier one on the tape “${shown.missing}”, which isn’t in OpenLTO. Files that are only on that tape aren’t shown.`) : ''}${table(box(shown.entries.map(e => markOf(shown.tape, e.path, some)), 'Select all', covered(shown.tape, shown.path)), shown.entries.map(e => pickRow(shown.tape, e, '', some)), shown.count > shown.entries.length ? `Showing the first ${number(shown.entries.length)}. Search to find the others, or restore the whole folder.` : '')}`;
+  return html`<div class="crumbs">${shown.trail.map((c, i) => html`${i ? icon('right') : ''}<button class="link" data-place="${c.path}" data-on="${shown.tape}">${c.name}</button>`)}<span class="soft push">${count(shown.count, 'item')}</span></div>${run?.changes_only ? html`<p class="soft" style="margin-bottom:10px">This backup only wrote what had changed, but you’re seeing everything as it was at the time.</p>` : ''}${shown.missing != null ? note('warn', `This backup depends on an earlier one on the tape “${shown.missing}”, which isn’t in OpenLTO. Files that are only on that tape aren’t shown.`) : ''}${table(box(shown.entries.map(e => markOf(shown.tape, e, some)), 'Select all', covered(shown.tape, shown.path)), shown.entries.map(e => pickRow(shown.tape, e, '', some)), shown.count > shown.entries.length ? `Showing the first ${number(shown.entries.length)}. Search to find the others, or restore the whole folder.` : '')}`;
 }
 /** The folder a file on tape came from, as it was on disk. */
 function place(e) {

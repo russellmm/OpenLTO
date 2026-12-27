@@ -2054,6 +2054,79 @@ fn files_on_real_and_practice_tapes_and_from_other_programs() {
     assert_eq!(b.found(json!({ "tape": "real", "text": "a.txt" })), ["a.txt"]);
 }
 
+/// Files picked on the Files screen are checked on the Restore screen, and the other way around. Nothing is picked twice.
+#[test]
+fn both_screens_know_what_is_picked() {
+    let b = Bench::new("both");
+    let (one, two) = (b.tape("One"), b.tape("Two"));
+    let wanted = json!({ "include": [b.at("in")] });
+    b.backup(&one, wanted.clone());
+    let full = b.ask("backups", json!({}))[0]["path"].as_str().unwrap().to_string();
+    fs::write(b.dir.join("in/a.txt"), "newer").unwrap();
+    b.backup(&one, wanted.clone());
+    let changes = b.ask("backups", json!({})).as_array().unwrap().iter().find(|r| r["path"] != full.as_str()).unwrap()["path"].as_str().unwrap().to_string();
+    b.backup(&two, wanted);
+    // The folder that was backed up, as it is in a backup.
+    let folder = |run: &str| {
+        let mut path = run.to_string();
+        loop {
+            let c = b.ask("contents", json!({ "tape": one, "path": path }));
+            match &c["entries"].as_array().unwrap()[..] {
+                [e] if e["file"] == false => path = e["path"].as_str().unwrap().into(),
+                _ => return path,
+            }
+        }
+    };
+    let (first, second) = (folder(&full), folder(&changes));
+    let place = |tape: &str, path: String| json!({ "tape": tape, "path": path });
+    let counts = |places: Value| b.ask("picked_in", json!({ "places": places }));
+    let sum = |v: &Value| (v["files"].as_i64().unwrap(), v["bytes"].as_i64().unwrap());
+    let id = |name: &str| b.files(json!({ "text": name }))["files"][0]["id"].clone();
+    let runs = |name: &str| b.ask("file", json!({ "id": id(name) }))["copies"].clone();
+    let run_of = |name: &str, tape: &str, size: i64| runs(name).as_array().unwrap().iter().find(|c| c["tape"] == tape && c["size"] == size).unwrap()["run"].clone();
+    let list = |run: &str| json!([place(&one, format!("{run}/a.txt")), place(&one, format!("{run}/sub")), place(&one, format!("{run}/sub/c.tmp")), place(&one, run.into())]);
+
+    // Nothing picked, a tape that isn't there, and a place that isn't.
+    assert_eq!(counts(list(&first)), json!([0, 0, 0, 0]));
+    // From the first backup: the second one shows the same copy of c.tmp, but has its own a.txt.
+    b.ask("pick_files", json!({ "on": true, "file": id("a.txt"), "run": run_of("a.txt", &one, 1) }));
+    let p = b.ask("pick_files", json!({ "on": true, "file": id("c.tmp"), "run": run_of("c.tmp", &one, 3) }));
+    assert_eq!(sum(&p), (2, 4));
+    assert_eq!((counts(list(&first)), counts(list(&second))), (json!([1, 1, 1, 2]), json!([0, 1, 1, 1])));
+    assert_eq!(counts(json!([place("NOBODY", first.clone()), place(&one, format!("{first}/no")), place(&two, first.clone())])), json!([0, 0, 0]));
+
+    // Checking the folder on the Restore screen takes over what's in it, and leaves the rest.
+    let p = b.ask("pick_files", json!({ "on": false, "places": [place(&one, format!("{second}/sub"))] }));
+    assert_eq!((sum(&p), counts(list(&first))), ((1, 1), json!([1, 0, 0, 1])));
+    b.ask("unpick_files", json!({}));
+
+    // The other way around: a folder and a file from the Restore screen.
+    let basket = json!([place(&one, format!("{second}/sub")), place(&one, format!("{second}/a.txt"))]);
+    let f = b.files(json!({ "text": "a.txt", "basket": basket }));
+    assert_eq!((&f["files"][0]["picked"], &f["files"][0]["held"], &f["picked"], &f["held"]), (&json!(true), &json!(false), &json!(1), &json!(false)));
+    let f = b.files(json!({ "text": "c.tmp", "basket": basket }));
+    assert_eq!((&f["files"][0]["picked"], &f["files"][0]["held"], &f["held"]), (&json!(true), &json!(true), &json!(true)));
+    let top = b.files(json!({ "basket": basket }));
+    let all = top["folders"][0]["files"].as_i64().unwrap();
+    assert_eq!((&top["folders"][0]["picked"], &top["folders"][0]["held"], sum(&top["basket"])), (&json!(all), &json!(false), (0, 0)), "{top:#}");
+    let c = b.ask("file", json!({ "id": id("c.tmp"), "basket": basket }))["copies"].clone();
+    let marks: Vec<_> = c.as_array().unwrap().iter().filter(|c| c["picked"] == true).map(|c| (c["tape"].as_str().unwrap(), c["held"] == true)).collect();
+    assert_eq!(marks, [(one.as_str(), true)]);
+
+    // Everything on the Files screen: it's all there already. Another version isn't.
+    let p = b.ask("pick_files", json!({ "on": true, "wish": { "below": true }, "basket": basket }));
+    assert_eq!(sum(&p), (0, 0));
+    let p = b.ask("pick_files", json!({ "on": true, "file": id("a.txt"), "run": run_of("a.txt", &one, 1), "basket": basket }));
+    assert_eq!(sum(&p), (1, 1));
+    // Unchecking the file there takes it out of the basket too, and unchecking half a folder doesn't.
+    let p = b.ask("pick_files", json!({ "on": false, "file": id("a.txt"), "basket": basket }));
+    assert_eq!((sum(&p), &p["dropped"]), ((0, 0), &json!([1])));
+    let p = b.ask("pick_files", json!({ "on": false, "file": id("c.tmp"), "basket": basket }));
+    assert_eq!(p["dropped"], json!([]));
+    let p = b.ask("pick_files", json!({ "on": false, "wish": { "below": true }, "basket": basket }));
+    assert_eq!(p["dropped"], json!([0, 1]));
+}
+
 #[test]
 fn picking_many_files_at_once() {
     let b = Bench::new("many");

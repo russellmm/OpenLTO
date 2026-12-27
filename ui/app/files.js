@@ -22,7 +22,7 @@ async function lookUp() {
   const mine = ++looking;
   for (;;) {
     try {
-      const l = await call('files', { ...asked(), most: wish.most });
+      const l = await call('files', { ...asked(), most: wish.most, basket: placesOf() });
       if (mine !== looking) return;
       list_ = l; problem = ''; setTimeout(loadThumbs); if (!taking) taken = l.basket;
     } catch (e) { if (mine !== looking) return; problem = String(e); }
@@ -40,7 +40,7 @@ async function showFile(id) {
   if (file?.id === id) { showing++; file = null; return draw(); }
   const mine = ++showing;
   let now = null;
-  try { now = await call('file', { id }); } catch (e) { fail(e); }
+  try { now = await call('file', { id, basket: placesOf() }); } catch (e) { fail(e); }
   // Somebody clicked another one in the meantime.
   if (mine !== showing) return;
   file = now;
@@ -78,11 +78,11 @@ function filesTable() {
   const hint = html`${l.flat && l.crumbs.length ? html`<p class="soft" style="margin-bottom:12px">Only in “${l.crumbs.at(-1).name}” and the folders in it. <button class="link" data-everywhere>Look everywhere</button></p>` : ''}${wish.show ? html`<p class="soft" style="margin-bottom:12px">${EXPLAIN[wish.show]}</p>` : ''}`;
   if (!l.files.length && !l.folders.length) return html`${crumbs}${hint}<p class="soft empty">${l.flat ? html`Nothing matches. <button class="link" data-clear>Clear the search and filters</button>` : 'Nothing here anymore.'}</p>`;
   const col = (id, name, cls) => ({ id, name, cls, sorted: wish.sort === id ? wish.down ? 'descending' : 'ascending' : 'none', title: html`<button class="link plain sort" data-sort="${id}">${name}${wish.sort === id ? wish.down ? ' ↓' : ' ↑' : ''}</button>` });
-  const every = l.flat ? l.count : l.here ? l.here.files : l.all.files, box = (attribute, state, label) => html`<input type="checkbox" ${raw(attribute)} data-mark="${state}" aria-label="${label}" ${state === 'on' ? raw('checked') : ''}>`;
+  const every = l.flat ? l.count : l.here ? l.here.files : l.all.files, box = (attribute, state, label, held) => html`<input type="checkbox" ${raw(attribute)} data-mark="${state}" aria-label="${label}" ${state === 'on' ? raw('checked') : ''} ${held ? html`disabled title="${HELD}"` : ''}>`;
   const pictures = view.pictures && l.files.some(canShow), every_ = l.flat ? `Select all ${count(every)} found` : `Select all ${count(every)}`;
-  return html`${crumbs}${hint}${pictures && !l.folders.length ? html`<label class="row" style="justify-content:flex-start;gap:9px;margin:4px 0">${allBox('files', stateOf(l.picked, every), every_)}<span class="soft">Select all</span></label>` : grid('files', [{ id: 'pick', name: '', fixed: 30, title: allBox('files', stateOf(l.picked, every), every_) }, col('name', 'Name', ''), col('size', 'Size', 'num'), col('took', 'On tape', 'num hide'), col('modified', 'Changed', 'extra'), col('made', 'Put on tape', 'hide'), { id: 'tapes', name: 'Tapes', cls: 'hide', min: 120 }], html`
-    ${l.folders.map(d => html`<tr data-key="d${d.id}"><td>${box(`data-wantin="${d.id}"`, stateOf(d.picked, d.files), `Pick everything in ${d.name} to restore`)}</td><td><span class="file">${icon(d.name.endsWith(':\\') ? 'drive' : 'folder')}<span class="beside-name"><button class="link plain" data-down="${d.id}"><b>${d.name}</b></button><small>${count(d.files)}</small></span></span></td><td class="num">${size(d.bytes)}</td><td class="num soft hide">${tookOf(d.took)}</td><td class="extra"></td><td class="soft hide">${day(d.made)}</td><td class="soft hide">${onTapes(d.tapes)}</td></tr>`)}
-    ${(pictures ? [] : l.files).map(f => html`<tr data-key="f${f.id}" aria-selected="${file?.id === f.id}"><td>${box(`data-want="${f.id}"`, f.picked ? 'on' : 'off', `Pick ${f.name} to restore`)}</td><td><span class="file">${thumbOf(f) ? html`<img class="thumb" src="${thumbOf(f)}" alt="" loading="lazy">` : icon('file')}<span class="beside-name"><button class="link plain" data-file="${f.id}">${f.name}</button>${l.flat ? html`<small>${pathOf(f.folder)}</small>` : ''}${f.latest || wish.show === 'gone' ? '' : html`<small>Not in your latest backups</small>`}</span></span></td><td class="num">${size(f.size)}</td><td class="num soft hide">${tookOf(f.took)}</td><td class="soft extra">${day(f.modified)}</td><td class="soft hide">${day(f.made)}</td><td class="soft hide">${onTapes(f.tapes)}</td></tr>`)}`, 'files tight')}
+  return html`${crumbs}${hint}${pictures && !l.folders.length ? html`<label class="row" style="justify-content:flex-start;gap:9px;margin:4px 0">${allBox('files', stateOf(l.picked, every), l.held ? HELD : every_, l.held)}<span class="soft">Select all</span></label>` : grid('files', [{ id: 'pick', name: '', fixed: 30, title: allBox('files', stateOf(l.picked, every), l.held ? HELD : every_, l.held) }, col('name', 'Name', ''), col('size', 'Size', 'num'), col('took', 'On tape', 'num hide'), col('modified', 'Changed', 'extra'), col('made', 'Put on tape', 'hide'), { id: 'tapes', name: 'Tapes', cls: 'hide', min: 120 }], html`
+    ${l.folders.map(d => html`<tr data-key="d${d.id}"><td>${box(`data-wantin="${d.id}"`, stateOf(d.picked, d.files), `Pick everything in ${d.name} to restore`, d.held)}</td><td><span class="file">${icon(d.name.endsWith(':\\') ? 'drive' : 'folder')}<span class="beside-name"><button class="link plain" data-down="${d.id}"><b>${d.name}</b></button><small>${count(d.files)}</small></span></span></td><td class="num">${size(d.bytes)}</td><td class="num soft hide">${tookOf(d.took)}</td><td class="extra"></td><td class="soft hide">${day(d.made)}</td><td class="soft hide">${onTapes(d.tapes)}</td></tr>`)}
+    ${(pictures ? [] : l.files).map(f => html`<tr data-key="f${f.id}" aria-selected="${file?.id === f.id}"><td>${box(`data-want="${f.id}"`, f.picked ? 'on' : 'off', `Pick ${f.name} to restore`, f.held)}</td><td><span class="file">${thumbOf(f) ? html`<img class="thumb" src="${thumbOf(f)}" alt="" loading="lazy">` : icon('file')}<span class="beside-name"><button class="link plain" data-file="${f.id}">${f.name}</button>${l.flat ? html`<small>${pathOf(f.folder)}</small>` : ''}${f.latest || wish.show === 'gone' ? '' : html`<small>Not in your latest backups</small>`}</span></span></td><td class="num">${size(f.size)}</td><td class="num soft hide">${tookOf(f.took)}</td><td class="soft extra">${day(f.modified)}</td><td class="soft hide">${day(f.made)}</td><td class="soft hide">${onTapes(f.tapes)}</td></tr>`)}`, 'files tight')}
     ${pictures ? picturesOf(l.files) : ''}${l.count > l.files.length ? html`<div class="row" style="margin-top:14px"><span class="soft">Showing ${number(l.files.length)} of ${count(l.count)}.</span>${wish.most < 5000 ? html`<button data-more>Show more</button>` : html`<span class="soft">Search or open a folder to narrow it down.</span>`}</div>` : ''}`;
 }
 /** What to do with the files that were picked, on either screen. */
@@ -101,20 +101,26 @@ function fileCard() {
     ${wish.folder !== f.folder_id || list_.flat ? html`<button class="link" data-enter="${f.folder_id}" style="margin-top:6px">Open this folder</button>` : ''}
     <p style="margin:14px 0 4px"><b>${tapes === 1 ? 'On 1 tape' : `On ${tapes} tapes`}${versions.length > 1 ? `, in ${versions.length} versions` : ''}</b></p>${f.latest ? '' : html`<p class="soft hint" style="margin-top:0">This file isn’t in your latest backups. It was deleted, moved or left out.</p>`}
     <ul class="copies">${f.copies.map(c => html`<li data-key="${c.tape}${c.path}"><div class="row"><b>${c.tape_name}</b>${c.real ? '' : html`<small>Practice tape</small>`}</div>${keptAt(c.tape)}<small>${c.job ? `${c.job}, ${when(c.made)}` : 'Written by another program'}<br>${size(c.size)}${c.took == null ? '' : `, about ${size(c.took)} on tape`}<br>Changed ${when(c.modified)}</small>${c.damaged ? tag('bad', 'Damaged on the tape') : ''}
-      ${c.picked ? html`<div class="row">${tag('good', 'Picked')}<button class="link" data-uncopy="${c.run}">Remove</button></div>` : html`<button data-copy="${c.run}">Pick to restore</button>`}</li>`)}</ul>${pickedCard()}`;
+      ${c.picked ? html`<div class="row">${tag('good', 'Picked')}${c.held ? html`<small>${HELD}</small>` : html`<button class="link" data-uncopy="${c.run}">Remove</button>`}</div>` : html`<button data-copy="${c.run}">Pick to restore</button>`}</li>`)}</ul>${pickedCard()}`;
 }
 
 /* ---------- picking files to restore ---------- */
 let taker = Promise.resolve();
+const HELD = 'You picked its folder on the Restore screen';
+/** What was picked on the Restore screen. OpenLTO needs it to check the same files here. */
+const placesOf = () => [...basketOf.values()].map(p => ({ tape: p.tape, path: p.path }));
 /** Checks or unchecks files, one after the other. It can be every file on every tape. */
 function take(what) {
   taking++; draw();
   taker = taker.then(async () => {
-    try { taken = await call('pick_files', { drive: data.drive?.state === 'ready' && data.drive.tape?.serial || '', ...what }); } catch (e) { fail(e); }
+    try {
+      const keys = [...basketOf.keys()], now = await call('pick_files', { drive: data.drive?.state === 'ready' && data.drive.tape?.serial || '', basket: placesOf(), ...what });
+      now.dropped?.forEach(i => basketOf.delete(keys[i])); taken = now;
+    } catch (e) { fail(e); }
     if (--taking) return;
     const id = file?.id;
-    if (id) try { const f = await call('file', { id }); if (file?.id === id) file = f; } catch { file = null; }
-    if (view.screen === 'files') await lookUp(); else draw();
+    if (id) try { const f = await call('file', { id, basket: placesOf() }); if (file?.id === id) file = f; } catch { file = null; }
+    if (view.screen === 'files') await lookUp(); else { await countTook(); draw(); }
   });
   return taker;
 }

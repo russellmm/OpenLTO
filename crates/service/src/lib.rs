@@ -26,7 +26,7 @@ pub mod schedule;
 pub mod snapshot;
 mod tools;
 
-use catalog::{Catalog, Check, Wish};
+use catalog::{Catalog, Check, Place, Wish};
 use job::Running;
 use keys::Keys;
 use previews::Previews;
@@ -416,9 +416,11 @@ impl Service {
             }
             // Every file on every tape. It's brought up to date first if it has to be, and says so.
             "files" => {
+                let mut args = args;
+                let basket: Vec<Place> = args.as_object_mut().and_then(|a| a.remove("basket")).map_or(Ok(vec![]), get)?;
                 let wish: Wish = get(args)?;
                 self.catalog.refresh(l);
-                self.catalog.files(&wish, l)
+                self.catalog.files(&wish, &basket, l)
             }
             // Small pictures, by the numbers of their files. What isn't there is left out.
             "previews" => {
@@ -455,6 +457,7 @@ impl Service {
             "clear_previews" => self.previews.clear().map(|()| Value::Null),
             "pick_files" => self.catalog.check(&get::<Check>(args)?, l),
             "picked_files" => self.catalog.picked(l),
+            "picked_in" => self.catalog.picked_in(&get::<Vec<Place>>(args["places"].clone())?, l),
             "unpick_files" => {
                 self.catalog.unpick();
                 self.catalog.picked(l)
@@ -482,7 +485,10 @@ impl Service {
                 Ok(Value::Null)
             }
             "describe_tape" => l.describe_tape(&text(&args, "tape")?, &text(&args, "kept")?, &text(&args, "notes")?).map(|()| Value::Null),
-            "file" => self.catalog.file(args["id"].as_i64().unwrap_or(0), l),
+            "file" => {
+                let basket: Vec<Place> = args.get("basket").cloned().map_or(Ok(vec![]), get)?;
+                self.catalog.file(args["id"].as_i64().unwrap_or(0), &basket, l)
+            }
             "newest_place" => self.catalog.newest_place(args["folder"].as_i64().unwrap_or(0)),
             "forget_job" => l.forget_job(&text(&args, "name")?).map(|()| Value::Null),
             "tape_folders" => self.catalog.tape_folders(&text(&args, "tape")?),
