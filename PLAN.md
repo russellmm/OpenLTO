@@ -58,6 +58,7 @@
 | Look through any backup or tape without putting a tape in | Done | |
 | Search every file on every tape by name, type, tape or folder | Done | |
 | Restore a backup, a folder or a single file, also as it was on an earlier date | Done | |
+| Pick files on the Files screen or the Restore screen: both show what's picked | Done | Since 1.3.5. Nothing is picked twice |
 | To the original place or another folder | Done | Windows folders can't be restored to their original place from Linux, and the other way around |
 | If a file exists: skip, replace, keep both, or keep the newer one | Done | |
 | Every restored file is verified | Done | |
@@ -116,10 +117,10 @@
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
-| Help: how OpenLTO and LTO tapes work, with a search | Done | 32 topics, written in plain English (1.2.0) |
+| Help: how OpenLTO and LTO tapes work, with a search | Done | 33 topics, written in plain English (since 1.2.0) |
 | Light and dark | Done | |
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
-| Windows and Linux on the same computer use the same data | Done | Tried with WSL, not on a real Linux system |
+| Windows and Linux on the same computer use the same data | Done | In real use from both since 2026-12-26 |
 | Lists as spreadsheets | Done | |
 | Setup file for Windows; `.deb` and `.tar.gz` for Linux | Done | |
 | Command line | Partly | Formatting, backing up, listing, checking, restoring, and the drive's health |
@@ -146,7 +147,8 @@ Tests with a real drive and real tapes:
 - [ ] Fill a whole real tape. That shows when the drive says it's almost full, and whether the list of files still fits.
 - [ ] Get everything back on a PC without OpenLTO's own data, from the tapes alone.
 - [x] The real drive under Linux, started directly and not in WSL (2026-12-26, 1 GB with each block size).
-- [ ] The same tape on both systems, and a long job under Linux.
+- [x] A long job under Linux: a backup of 221 GB, verified in 52 minutes (2026-12-26).
+- [ ] Files from the internet to a real tape under Linux.
 - [ ] Schedules with a real tape, and open files with Lightroom.
 
 ## The drive OpenLTO is built with
@@ -245,6 +247,7 @@ Windows allows this for administrators only, so OpenLTO runs as one.
 7. **Tools:** recovering old tapes, checking and testing, cleaning, freeing up disk space, and a report.
 8. **Activity:** everything OpenLTO has done.
 9. **Settings.**
+10. **Help:** how OpenLTO and LTO tapes work.
 
 ## Risks
 
