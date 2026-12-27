@@ -44,7 +44,7 @@ main{overflow:auto;padding:0 0 32px;min-height:0}
 @keyframes turn{to{transform:rotate(-360deg)}}@media(prefers-reduced-motion:reduce){.spin{animation:none}}
 .facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border-bottom:1px solid var(--line)}
 .facts div{padding:15px 22px;border-left:1px solid var(--line)}.facts div:first-child{border:0;padding-left:30px}
-.facts dt{font-size:13px;color:var(--soft)}.facts dd{font-size:22px;font-weight:650;line-height:1.3}.facts small{font-weight:400}
+.facts dt{font-size:13px;color:var(--soft)}.facts dd{font-size:22px;font-weight:650;line-height:1.3}.facts small{font-weight:400}.facts.many{grid-template-columns:repeat(var(--n),minmax(0,1fr))}.facts.many div{padding-left:16px;padding-right:10px}.facts.many div:first-child{padding-left:30px}.facts.many small{display:block;font-size:13px;color:var(--soft)}@media(max-width:1180px){.facts.many{grid-template-columns:repeat(3,minmax(0,1fr))}.facts.many div{padding:11px 18px}.facts.many div:nth-child(n+4){border-top:1px solid var(--line)}.facts.many div:nth-child(3n+1){border-left:0;padding-left:30px}}
 .field p.at{display:flex;gap:12px;white-space:nowrap;font-size:14px;line-height:21px;min-height:21px;margin-top:6px}.at b{color:#fff;font-weight:600;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.at span{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;opacity:.8}.at .much{flex:none;opacity:1}
 /* lists */
 table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:550;font-size:13px;color:var(--soft);padding:0 12px 8px 0}
@@ -85,7 +85,7 @@ dialog p{margin:10px 0 14px}dialog .row{margin-top:18px;justify-content:end}
 @media(max-width:1180px){.browse{grid-template-columns:210px minmax(0,1fr)}.browse>:last-child{grid-column:2}}
 @media(max-width:1020px){.two{grid-template-columns:minmax(0,1fr)}.field{grid-template-columns:minmax(0,1fr) 270px}}
 @media(max-width:1280px){.spare{display:none}}@media(max-width:1480px){.extra{display:none}}@media(max-width:1150px){.mid{display:none}}
-@media(max-width:820px){#app{grid-template-columns:60px 1fr}nav{padding:14px 8px}nav span,nav .now{display:none}.logo{padding:0 8px 12px}.field{grid-template-columns:minmax(0,1fr);padding:22px 18px}.field h1{font-size:28px}.reels{max-width:340px}.page{padding:20px 18px 0}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts div,.facts div:first-child{padding:11px 18px}.facts div:nth-child(n+3){border-top:1px solid var(--line)}.hide{display:none}.browse,#detail{grid-template-columns:minmax(0,1fr)}.browse>:last-child{grid-column:1}}
+@media(max-width:820px){#app{grid-template-columns:60px 1fr}nav{padding:14px 8px}nav span,nav .now{display:none}.logo{padding:0 8px 12px}.field{grid-template-columns:minmax(0,1fr);padding:22px 18px}.field h1{font-size:28px}.reels{max-width:340px}.page{padding:20px 18px 0}.facts,.facts.many{grid-template-columns:repeat(2,minmax(0,1fr))}.facts div,.facts div:first-child{padding:11px 18px}.facts div:nth-child(n+3){border-top:1px solid var(--line)}.hide{display:none}.browse,#detail{grid-template-columns:minmax(0,1fr)}.browse>:last-child{grid-column:1}}
 /* only in the real window */
 .bar.busy i{width:28%;animation:slide 1.6s ease-in-out infinite alternate}@keyframes slide{from{margin-left:0}to{margin-left:72%}}
 .still .spin{animation-play-state:paused}

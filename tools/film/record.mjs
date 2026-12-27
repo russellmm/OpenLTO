@@ -96,7 +96,7 @@ async function internet() {
   await f.hold(1.5);
   for (let i = 0; i <= 24; i++) {
     const done = 9.94e9 + i * 1.6e8, speed = 158e6 + Math.sin(i) * 3e6;
-    await p.js(pretend({ step: 'writing', done: { files: 4, bytes: done }, download: { done: Math.min(24.7e9, done + 4.4e9 + i * 3e7), all: 24.7e9, speed: 186e6 + Math.cos(i) * 2e6, waiting: false }, speed, seconds_left: (24.7e9 - done) / speed, buffer: .09 + i * .0006, file: 'https://huggingface.co/demo-lab/Nova-12B/model-00003-of-00005.safetensors', file_size: 4.93e9, file_done: i * 1.6e8 + 8e7, reel: .3 + i * .001 }));
+    await p.js(pretend({ step: 'writing', done: { files: 4, bytes: done }, download: { done: Math.min(24.7e9, done + 4.4e9 + i * 3e7), all: 24.7e9, speed: 186e6 + Math.cos(i) * 2e6, waiting: false }, speed, average: 158e6, seconds_left: (24.7e9 - done) / 158e6 + 156, copying: { average: (24.7e9 - done) / 158e6, lately: (24.7e9 - done) / speed }, verifying: { average: 156, lately: null }, buffer: .09 + i * .0006, file: 'https://huggingface.co/demo-lab/Nova-12B/model-00003-of-00005.safetensors', file_size: 4.93e9, file_done: i * 1.6e8 + 8e7, reel: .3 + i * .001 }));
     await sleep(60); await f.hold(i ? .16 : .5, `$('.field > div')`);
   }
   keep('internet', f); await p.close(); hub.close();

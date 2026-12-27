@@ -1,12 +1,14 @@
 //! The one thing that can be going on at a time: a backup, a restore, a check or a test of the drive.
 
 pub mod copy;
+mod tally;
 pub mod trial;
 
 use crate::library::{NOT_ALL_COMPARED, CHECK_STOPPED, NOTHING_NEW_NOT_VERIFIED, NOT_ALL_VERIFIED, NOT_VERIFIED, PUT_OFF, now, Amounts, KnownJob, KnownTape, Library, OnTape, Record, Tested, Trouble, MOST_PROBLEMS};
 use crate::health::{Point, SoFar, Whole};
 use crate::catalog::Catalog;
 use crate::previews::{FromTape, Previews};
+use tally::{Left, Tallies, Web};
 use crate::real::{warning, AnyDrive};
 use crate::{lock, say, Answer};
 use openlto_drive::health::{self, Counters};
@@ -38,7 +40,14 @@ pub struct Now {
     pub all: Amounts,
     /// Bytes per second over the last few seconds. Nothing while it's too early to say.
     pub speed: Option<f64>,
+    /// And since the current part of the job began, which is copying or verifying.
+    pub average: Option<f64>,
+    /// For everything, going by the averages.
     pub seconds_left: Option<f64>,
+    /// The time left for a job that does one thing, and for copying and verifying if it does both.
+    pub left: Option<Left>,
+    pub copying: Option<Left>,
+    pub verifying: Option<Left>,
     pub buffer: f32,
     /// For files from the internet.
     pub download: Option<Download>,
@@ -307,6 +316,7 @@ struct Reporter {
     trail: VecDeque<(Instant, u64)>,
     /// The same for what's downloaded.
     web_trail: VecDeque<(Instant, u64)>,
+    tallies: Tallies,
     /// Added to what's reported, for a job with several tapes.
     before: Amount,
     all: Option<Amount>,
@@ -325,7 +335,7 @@ impl Reporter {
     const WEB_TRAIL: Duration = Duration::from_secs(20);
 
     fn new(running: &Arc<Running>, library: &Arc<Library>, record: Record) -> Reporter {
-        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), web_trail: VecDeque::new(), before: Amount::default(), all: None, checking: false, reel: (0.0, 0.0), in_drive: false }
+        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), web_trail: VecDeque::new(), tallies: Tallies::default(), before: Amount::default(), all: None, checking: false, reel: (0.0, 0.0), in_drive: false }
     }
 
     /// Writes down how it went.
@@ -361,6 +371,7 @@ impl Reporter {
         let mut record = Record { kind: first.kind.clone(), name: first.name.clone(), pass: first.pass, tape: tape.serial.clone(), tape_name: tape.name.clone(), started: now(), result: "run".into(), text: "Running".into(), ..Record::default() };
         record.id = self.library.record(record.clone());
         (self.record, self.before, self.all, self.checking, self.reel) = (record, Amount::default(), None, false, (0.0, 0.0));
+        self.tallies = Tallies::default();
         self.trail.clear();
         self.change(|n| *n = Now { kind: n.kind.clone(), name: n.name.clone(), check: n.check, started: n.started, tape_name: tape.name.clone(), step: "looking".into(), copy: 2, ..Now::default() });
     }
@@ -469,6 +480,24 @@ impl Reporter {
         })
     }
 
+    /// Says how long it still takes. A restore may know that better (`known`).
+    fn estimate(&self, known: Option<f64>) {
+        let (t, copy) = (&self.tallies, self.record.kind == "copy");
+        self.change(|n| {
+            n.average = t.average();
+            if copy || n.kind == "backup" && n.check {
+                let (c, v) = (t.copying(copy), t.verifying());
+                (n.copying, n.verifying) = (Some(c), Some(v));
+                n.seconds_left = c.average.zip(v.average).map(|(c, v)| c + v);
+            } else {
+                let left = known.map_or_else(|| t.left(), |k| Left { average: Some(k), lately: None });
+                (n.left, n.seconds_left) = (Some(left), left.average);
+            }
+            // While it's finishing, nobody knows.
+            n.seconds_left = n.seconds_left.filter(|s| *s > 0.0);
+        });
+    }
+
     fn change(&self, f: impl FnOnce(&mut Now)) {
         if let Some(n) = lock(&self.running.now).as_mut() {
             f(n);
@@ -502,9 +531,11 @@ impl Watch for Reporter {
             if step == "checking" {
                 n.done = Amounts::default();
             }
-            (n.step, n.speed, n.seconds_left, n.download) = (step.into(), None, None, None);
+            (n.step, n.speed, n.download) = (step.into(), None, None);
             (n.file, n.file_size, n.file_done) = Default::default();
         });
+        self.tallies.step(step);
+        self.estimate(None);
     }
 
     fn progress(&mut self, p: &Progress) {
@@ -525,11 +556,8 @@ impl Watch for Reporter {
         let passed = (at - since).as_secs_f64();
         let speed = (passed >= 1.0).then(|| done.bytes.saturating_sub(from) as f64 / passed);
         let to_go = all.bytes.saturating_sub(done.bytes);
-        let left = match (p.left, speed.filter(|s| *s > 0.0)) {
-            // What's on other tapes comes on top, at a usual speed.
-            (Some(left), _) => Some(left + to_go.saturating_sub(p.all_bytes.saturating_sub(p.bytes)) as f64 / 100e6),
-            (None, speed) => speed.map(|s| to_go as f64 / s),
-        };
+        // What's on other tapes comes on top, at a usual speed.
+        let known = p.left.map(|left| left + to_go.saturating_sub(p.all_bytes.saturating_sub(p.bytes)) as f64 / 100e6);
         let download = p.fetched.filter(|_| p.to_fetch > 0).map(|got| {
             self.web_trail.push_back((at, got));
             while self.web_trail.len() > 2 && at - self.web_trail[1].0 > Self::WEB_TRAIL {
@@ -539,13 +567,14 @@ impl Watch for Reporter {
             let passed = (at - since).as_secs_f64();
             Download { done: got.min(p.to_fetch), all: p.to_fetch, speed: (passed >= 2.0).then(|| got.saturating_sub(from) as f64 / passed), waiting: p.waiting }
         });
-        // It takes as long as the slower one of the two: the download, or the tape once it has everything.
-        let left = match &download {
-            Some(d) if d.done < d.all => d.speed.filter(|s| *s > 0.0).map(|s| ((d.all - d.done) as f64 / s).max(to_go as f64 / 150e6)),
-            _ => left,
-        };
-        self.change(|n| (n.done, n.all, n.speed, n.seconds_left, n.buffer, n.download, n.file, n.reel) = (done, all, speed, left, p.buffer, download, p.now.clone(), Some(reel)));
+        let web = download.as_ref().map(|d| {
+            let since = lock(&self.running.arrived).0.map_or(0.0, |s| s.elapsed().as_secs_f64());
+            Web { to_go: d.all - d.done, average: (since >= 10.0 && d.done > 0).then(|| d.done as f64 / since), lately: d.speed.filter(|s| *s > 0.0) }
+        });
+        self.tallies.see(at, (p.bytes, p.all_bytes), (done.bytes, all.bytes), web);
+        self.change(|n| (n.done, n.all, n.speed, n.buffer, n.download, n.file, n.reel) = (done, all, speed, p.buffer, download, p.now.clone(), Some(reel)));
         self.change(|n| (n.file_size, n.file_done) = (p.now_size, p.now_done()));
+        self.estimate(known);
     }
 
     fn stop(&self) -> bool {

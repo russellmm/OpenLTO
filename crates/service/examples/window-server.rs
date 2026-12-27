@@ -66,6 +66,10 @@ fn put_in(v: &mut VirtualDrive, tape: &Path, number: usize) {
 
 impl Transport for Pretend {
     fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> openlto_scsi::Result<Completion> {
+        // PRETEND_BLOCK=45 takes that many milliseconds for each block, without slowing down the winding.
+        if let (Some(&(opcode::READ_6 | opcode::WRITE_6)), Some(ms)) = (cdb.first(), std::env::var("PRETEND_BLOCK").ok().and_then(|s| s.parse().ok())) {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
         let (v, tapes, now) = &mut *self.0.lock().unwrap();
         let done = v.execute(cdb, data, timeout)?;
         if tapes.len() > 1 && ejects(cdb) && done.status == status::GOOD {

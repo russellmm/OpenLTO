@@ -8,9 +8,11 @@ cd "$here"
 win() { cygpath -w "$1"; }
 separator=$'\x1f'
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(win "$HOME")=home${separator}--remap-path-prefix=$(win "$(ls -d "$HOME"/.cargo/registry/src/*/ | head -1)")=crates${separator}--remap-path-prefix=$(win "$here")=openlto"
-export CARGO_TARGET_DIR="$here/target/clean"
+export CARGO_TARGET_DIR="$(cygpath -m "$here/target/clean")"
 export OPENLTO_BUILT="$(date +%F)"
 nice -n 19 cargo build --release --locked -p openlto-app -p openlto-cli
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+grep -aqF "$version" target/clean/release/openlto-window.exe || { echo "The program in target/clean isn't version $version." >&2; exit 1; }
 mkdir -p dist
 cp target/clean/release/openlto-window.exe dist/OpenLTO-Setup.exe
 python tools/licenses.py x86_64-pc-windows-msvc dist/OpenLTO-licenses-windows.txt
