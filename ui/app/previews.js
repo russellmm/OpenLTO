@@ -61,7 +61,7 @@ function picturesOf(files) {
 }
 function previewsCard() {
   const s = previewsState;
-  return html`<section class="card" data-key="previews"><h2 style="margin-bottom:6px">Previews</h2><label class="opt"><input type="checkbox" id="previews" ${data.settings.previews ? raw('checked') : ''}><span><b>Make small previews of photos and videos</b><small>You can see them in Files without the tape. OpenLTO makes them from the originals on this computer while no tape is in use. If the originals are gone, it makes them when you check every file on a tape.</small></span></label>
+  return html`<section class="card" data-key="previews"><h2 style="margin-bottom:6px">Previews</h2><label class="opt"><input type="checkbox" id="previews" ${data.settings.previews ? raw('checked') : ''}><span><b>Make small previews of photos and videos</b><small>You can see them in Files without the tape. OpenLTO makes them from the originals on this computer while no tape is in use. If the originals are gone, it makes them when you verify a backup or check a tape.</small></span></label>
     ${s?.count ? html`<div class="row" style="margin-top:8px"><span class="soft">${count(s.count, 'preview')}, ${size(s.bytes)}${s.busy && data.settings.previews ? '. Making more…' : ''}</span>${data.settings.previews ? '' : html`<button data-clearpreviews>Delete them</button>`}</div>` : ''}</section>`;
 }
 const PREVIEW_CLICKS = {

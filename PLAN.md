@@ -120,7 +120,7 @@
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |
-| Help: how OpenLTO and LTO tapes work, with a search | Done | 33 topics, written in plain English (since 1.2.0) |
+| Help: how OpenLTO and LTO tapes work, with a search | Done | 34 topics, written in plain English (since 1.2.0) |
 | Light and dark | Done | |
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
 | Windows and Linux on the same computer use the same data | Done | In real use from both since 2026-12-26 |
@@ -204,6 +204,7 @@ These are requirements, each with its own automatic test.
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
 | Downloads | `ureq` with `rustls`, over eight connections into memory. The backups only know "a file from somewhere" | Nothing is ever saved on a disk, and other kinds of websites can be added |
+| Previews | What the system can open, and a small H.264 decoder of our own for one picture of a video | Windows can't open 10-bit 4:2:2, and nobody should have to install a codec |
 | Virtual tape | A file that behaves like the drive, including its errors | Most of the program is built and tested without wearing out tapes |
 
 ### What a tape looks like
