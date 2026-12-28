@@ -29,7 +29,8 @@ https://github.com/user-attachments/assets/335cd7fb-0974-4242-9032-71e5bf3d2536
 - Verify a backup right away, or write it today and click "Verify" another day. OpenLTO then only reads what hasn't been verified yet, and always shows which backups and tapes are verified.
 - Set a schedule, or have a backup start when you insert its tape.
 - See at a glance which backups need attention, and when the next one runs.
-- While a backup runs, see its current and average speed, how long it has been running, the time left for copying and for verifying, and the file it's at.
+- While a backup runs, see its current and average speed, how long it has been running, the time left for copying and for verifying, and the file it's at. OpenLTO also shows how much the drive has to rewrite, retry and correct.
+- When it's done, see its files, size and time at a glance. The history shows how long each job took.
 - Back up files that other programs have open, such as Lightroom catalogs (Windows).
 - Lightroom's previews and edits each count as one file type, so you can leave out the previews and keep the edits.
 - Encrypt a tape with AES-256. The drive does the work, so it's just as fast. You can save the key as a file or print it.
@@ -157,7 +158,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 
 ## Good to know
 
-- **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. The largest backup so far was 1.90 TB on one tape, copied and verified without problems. For that last test, the first tape only seemed full: filling a whole real tape is still to come. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
+- **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. The largest backup so far was 1.90 TB on one tape, copied and verified without problems. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
 - On Linux, OpenLTO has worked with the real drive since 1.3.1, tried with backups of up to 221 GB and small restores. A tape written on Linux has been read on Windows. Taking one from Windows to Linux hasn't been tried yet. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
 - Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with a model of 510 GB, including two files of 101 GB that were larger than the memory for downloads. A slow connection is still to come.

@@ -66,7 +66,7 @@
 | Says which tapes are needed, and asks for them | Done | |
 | Read LTFS tapes from any program | Done | |
 | Restore from tapes written by Uranium Backup | Done | Tried with version 9.8.3 |
-| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types. On Windows, a process without administrator rights makes them (1.0.8) |
+| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types. Tried with 29,000 photos and videos from a real tape, 19,000 of them raw photos (2026-12-27). Windows made none for about a quarter of the videos. On Windows, a process without administrator rights makes them (1.0.8) |
 | Check every file on a tape without restoring | Done | |
 | Verify a backup later, without reading the rest of the tape | Done | Since 1.3.8. "Verify" on the Back up screen reads what one backup still needs, and "Verify now" on the Tapes screen does that for a whole tape |
 | See whether a tape is verified | Done | Since 1.3.8, in the list of tapes: yes, partly or not yet |
@@ -99,7 +99,7 @@
 | Feature | State | Notes |
 |---|---|---|
 | Temperature, errors, hours of use and the drive's warnings in plain English | Done | |
-| Rewritten, retries and corrected on Overview while a job runs | Done | Since 1.3.6. OpenLTO asks the drive every 30 seconds, and the numbers are for that job and the tape in the drive. Not tried on the real drive yet |
+| Rewritten, retries and corrected on Overview while a job runs | Done | Since 1.3.6. OpenLTO asks the drive every 30 seconds, and the numbers are for that job and the tape in the drive. Asking doesn't slow the drive down: 165 MB/s all the way through 1.90 TB (2026-12-27) |
 | The drive's warnings (TapeAlert) during every job, kept with the job and in the tape's history | Done | Since 1.2.2. Many are gone once the tape is out, so OpenLTO asks every 30 seconds and at the end |
 | Whether the drive or a tape was ever too hot | Done | Since 1.2.2, from the records that they keep themselves |
 | The last known condition of the tape in the drive | Done | |
@@ -144,6 +144,7 @@ Tests with a real drive and real tapes:
 - [x] A model of 510 GB with two files of 101 GB, which are larger than the memory for downloads. Verified, and nothing of it was written to a disk (2026-12-25).
 - [x] The earlier start of 1.1.1 with a quick connection, on a real tape: writing began after a minute and a half instead of four and a half (2026-12-25).
 - [x] A tape written on Linux with blocks of 512 KB, read on Windows: a file of 1.3 GB restored and verified (2026-12-26).
+- [x] A backup of 1.90 TB, 31,322 files, verified later on the same day with "Verify": 3.2 hours, no problems and no retries (2026-12-27).
 - [ ] A tape written on Windows, read on Linux.
 - [ ] A slow connection that lets the memory run empty, on a real tape.
 - [ ] Two copies of a backup on two real tapes.
