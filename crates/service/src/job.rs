@@ -56,6 +56,14 @@ pub struct Now {
     pub file_size: u64,
     pub file_done: u64,
     pub started: i64,
+    /// Seconds since the job began, and since its current part did, which is copying or verifying on a tape.
+    pub elapsed: f64,
+    pub elapsed_part: f64,
+    /// When that was. A clock that's set in the meantime doesn't matter here.
+    #[serde(skip)]
+    pub began: Option<Instant>,
+    #[serde(skip)]
+    pub part_began: Option<Instant>,
     pub stopping: bool,
     /// Whether a check follows the writing.
     pub check: bool,
@@ -235,6 +243,8 @@ impl Running {
     pub fn now(&self) -> Option<Now> {
         let mut n = lock(&self.now).clone()?;
         n.stopping = self.stop.load(Ordering::SeqCst);
+        let since = |t: Option<Instant>| t.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        (n.elapsed, n.elapsed_part) = (since(n.began), since(n.part_began));
         if let Some(d) = n.download.as_mut().filter(|_| n.step == "winding") {
             let (since, arrived) = lock(&self.arrived).clone();
             d.done = arrived.load(Ordering::Relaxed).min(d.all);
@@ -324,6 +334,8 @@ struct Reporter {
     all: Option<Amount>,
     /// A backup reads back what it wrote on this tape.
     checking: bool,
+    /// It has begun with that, and isn't at the next tape yet.
+    verifying: bool,
     /// How much of the tape is wound off at the beginning, and how much more with each byte.
     reel: (f64, f64),
     /// A backup left its real tape in the drive.
@@ -337,7 +349,7 @@ impl Reporter {
     const WEB_TRAIL: Duration = Duration::from_secs(20);
 
     fn new(running: &Arc<Running>, library: &Arc<Library>, record: Record) -> Reporter {
-        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), web_trail: VecDeque::new(), tallies: Tallies::default(), before: Amount::default(), all: None, checking: false, reel: (0.0, 0.0), in_drive: false }
+        Reporter { running: running.clone(), library: library.clone(), record, last: Instant::now(), trail: VecDeque::new(), web_trail: VecDeque::new(), tallies: Tallies::default(), before: Amount::default(), all: None, checking: false, verifying: false, reel: (0.0, 0.0), in_drive: false }
     }
 
     /// Writes down how it went.
@@ -373,9 +385,9 @@ impl Reporter {
         let mut record = Record { kind: first.kind.clone(), name: first.name.clone(), pass: first.pass, tape: tape.serial.clone(), tape_name: tape.name.clone(), started: now(), result: "run".into(), text: "Running".into(), ..Record::default() };
         record.id = self.library.record(record.clone());
         (self.record, self.before, self.all, self.checking, self.reel) = (record, Amount::default(), None, false, (0.0, 0.0));
-        self.tallies = Tallies::default();
+        (self.tallies, self.verifying) = (Tallies::default(), false);
         self.trail.clear();
-        self.change(|n| *n = Now { kind: n.kind.clone(), name: n.name.clone(), check: n.check, started: n.started, tape_name: tape.name.clone(), step: "looking".into(), copy: 2, ..Now::default() });
+        self.change(|n| *n = Now { kind: n.kind.clone(), name: n.name.clone(), check: n.check, started: n.started, began: n.began, part_began: Some(Instant::now()), tape_name: tape.name.clone(), step: "looking".into(), copy: 2, ..Now::default() });
     }
 
     /// Goes on with this tape, or begins with it.
@@ -529,7 +541,13 @@ impl Watch for Reporter {
         if step == "winding" {
             lock(&self.running.arrived).0 = Some(Instant::now());
         }
+        // A small backup is verified before the tape is finished. Anything else after verifying is for the next tape.
+        let verifying = self.checking || self.verifying && matches!(step, "finishing" | "listing");
+        let another_part = std::mem::replace(&mut self.verifying, verifying) != verifying;
         self.change(|n| {
+            if another_part {
+                n.part_began = Some(Instant::now());
+            }
             if step == "checking" {
                 n.done = Amounts::default();
             }
@@ -625,7 +643,8 @@ fn begin(alone: Alone, running: &Arc<Running>, library: &Arc<Library>, first: No
     record.id = library.record(record.clone());
     record.pass = record.id;
     library.record(record.clone());
-    *lock(&running.now) = Some(Now { started: record.started, ..first });
+    let began = Some(Instant::now());
+    *lock(&running.now) = Some(Now { started: record.started, began, part_began: began, ..first });
     let (running, library) = (running.clone(), library.clone());
     std::thread::spawn(move || {
         let _awake = Awake::new();

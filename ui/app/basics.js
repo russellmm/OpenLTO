@@ -65,6 +65,8 @@ function time(seconds) {
   if (s < 5) return 'a few seconds';
   return s < 60 ? `${Math.ceil(s / 5) * 5} seconds` : m < 60 ? count(m, 'minute') : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
+/** Time that has passed, rather than an estimate. */
+const passed = seconds => seconds < 60 ? count(Math.floor(seconds), 'second') : time(Math.floor(seconds / 60) * 60);
 function when(seconds) {
   if (seconds == null) return 'Never';
   const d = new Date(seconds * 1000), now = new Date(), clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(/\s/, '\u00a0'), days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);

@@ -497,6 +497,38 @@ fn only_what_was_read_back_is_green() {
 }
 
 #[test]
+fn how_long_a_job_takes_so_far() {
+    let b = Bench::new("elapsed");
+    fs::write(b.dir.join("in/large.bin"), vec![7; 60_000_000]).unwrap();
+    let tape = b.tape("Daily");
+    // Each step that was seen, with the seconds since the job and since its part began.
+    let watch = || {
+        let mut seen: Vec<(String, f64, f64)> = vec![];
+        loop {
+            let j = b.ask("job", json!({}));
+            if j.is_null() {
+                return seen;
+            }
+            seen.push((j["step"].as_str().unwrap().into(), j["elapsed"].as_f64().unwrap(), j["elapsed_part"].as_f64().unwrap()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    b.ask("backup", json!({ "name": "Things", "wanted": { "include": [b.at("in")] }, "tape": tape, "check": true }));
+    let seen = watch();
+    assert!(seen.windows(2).all(|w| w[0].1 <= w[1].1), "{seen:?}");
+    let (copy, check) = seen.split_at(seen.iter().position(|s| s.0 == "checking").expect("it's slow enough to see that"));
+    assert!(copy.iter().any(|s| s.0 == "writing") && copy.iter().all(|s| (s.1 - s.2).abs() < 0.05), "{copy:?}");
+    // Verifying begins from zero, and the copying before it counts for the whole job.
+    let before = copy.last().unwrap().1;
+    assert!(check[0].2 < before && check.iter().all(|s| s.1 - s.2 >= before - 0.05), "{before} {check:?}");
+
+    // Checking is the only part of this one.
+    b.ask("check", json!({ "tape": tape }));
+    let seen = watch();
+    assert!(seen.iter().any(|s| s.0 == "checking") && seen.iter().all(|s| (s.1 - s.2).abs() < 0.05), "{seen:?}");
+}
+
+#[test]
 fn one_backup_is_verified_later() {
     let b = Bench::new("verify");
     let tape = b.tape("Daily");
