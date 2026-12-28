@@ -22,7 +22,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// The files with a picture, or without.
-const LIST: &str = "SELECT key FROM pictures WHERE (jpg IS NOT NULL) = ?";
+const LIST: &str = "SELECT key, made FROM tried";
+/// The keys on their own, since going through `pictures` for them reads all the pictures, even with an index. The database
+/// keeps this up to date by itself, also when an older OpenLTO on another system adds some.
+const TRIED: &str = "BEGIN IMMEDIATE;
+    DROP INDEX IF EXISTS made;
+    CREATE TABLE tried(key TEXT PRIMARY KEY, made INTEGER NOT NULL) WITHOUT ROWID;
+    INSERT INTO tried SELECT key, jpg IS NOT NULL FROM pictures;
+    CREATE TRIGGER tried_more AFTER INSERT ON pictures BEGIN INSERT OR REPLACE INTO tried VALUES(new.key, new.jpg IS NOT NULL); END;
+    CREATE TRIGGER tried_less AFTER DELETE ON pictures BEGIN DELETE FROM tried WHERE key = old.key; END;
+    COMMIT;";
 /// How large they are at most, on either side.
 const SIDE: u32 = 256;
 const QUALITY: u8 = 78;
@@ -108,8 +117,9 @@ impl Previews {
                 // No picture means that there can't be one, so nobody has to try again.
                 c.execute_batch(crate::disk::journal(&self.path))?;
                 c.execute_batch("CREATE TABLE IF NOT EXISTS pictures(key TEXT PRIMARY KEY, jpg BLOB) WITHOUT ROWID;")?;
-                // Without it, listing them means reading all the pictures.
-                c.execute_batch("CREATE INDEX IF NOT EXISTS made ON pictures(jpg IS NOT NULL);")?;
+                if !c.table_exists(None, "tried")? {
+                    c.execute_batch(TRIED)?;
+                }
                 Ok(c)
             };
             *db = Some(open().or_else(|e| {
@@ -133,11 +143,9 @@ impl Previews {
         if tried.is_none() {
             let read = |c: &Connection| {
                 let mut all = HashMap::new();
-                for made in [false, true] {
-                    let mut find = c.prepare(LIST)?;
-                    for key in find.query_map([made], |r| r.get::<_, String>(0))? {
-                        all.insert(sign(&key?), made);
-                    }
+                for one in c.prepare(LIST)?.query_map([], |r| Ok((sign(&r.get::<_, String>(0)?), r.get(1)?)))? {
+                    let (sign, made) = one?;
+                    all.insert(sign, made);
                 }
                 Ok(all)
             };
@@ -192,7 +200,7 @@ impl Previews {
         let mut tried = lock(&self.tried);
         *tried = None;
         self.with(|c| {
-            let all: Vec<String> = c.prepare("SELECT key FROM pictures")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            let all: Vec<String> = c.prepare("SELECT key FROM tried")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             let t = c.unchecked_transaction()?;
             for k in all.iter().filter(|k| !keep.contains(*k)) {
                 t.prepare_cached("DELETE FROM pictures WHERE key = ?")?.execute([k])?;
@@ -714,8 +722,19 @@ mod tests {
         // Also after a restart, and without going through the pictures for that.
         let again = Previews::new(&dir);
         assert!(again.state()["count"] == 1 && again.known(&w(2, 1)) && !again.known(&w(1, 2)));
-        let plan: String = again.with(|c| c.query_row(&format!("EXPLAIN QUERY PLAN {LIST}"), [true], |r| r.get(3))).unwrap();
-        assert!(plan.contains("COVERING INDEX made"), "{plan}");
+        // An older OpenLTO doesn't know about the list of keys, and has made a file without one.
+        let listed = |p: &Previews| {
+            *lock(&p.tried) = None;
+            p.of_tried(|t| (t.len(), t.values().filter(|made| **made).count())).unwrap()
+        };
+        again.with(|c| c.execute_batch("INSERT OR REPLACE INTO pictures VALUES('old', x'01'); INSERT OR REPLACE INTO pictures VALUES('none', x'01'); INSERT OR REPLACE INTO pictures VALUES('none', NULL); INSERT INTO pictures VALUES('gone', NULL); DELETE FROM pictures WHERE key = 'gone';")).unwrap();
+        assert_eq!(listed(&again), (4, 2));
+        again.with(|c| c.execute_batch("DROP TABLE tried; DROP TRIGGER tried_more; DROP TRIGGER tried_less; CREATE INDEX made ON pictures(jpg IS NOT NULL); DELETE FROM pictures WHERE key = 'old';")).unwrap();
+        drop(again);
+        let again = Previews::new(&dir);
+        assert_eq!(listed(&again), (3, 1));
+        again.with(|c| c.execute_batch("DELETE FROM pictures WHERE key = 'none';")).unwrap();
+        assert_eq!(listed(&again), (2, 1));
         drop(again);
         assert_eq!((p.why_not(&w(1, 1)), p.why_not(&w(2, 1))), (None, Some("failed")));
 
