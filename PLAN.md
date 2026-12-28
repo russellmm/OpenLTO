@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-27, version 1.3.9):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-27, version 1.3.10):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -116,7 +116,7 @@
 
 | Feature | State | Notes |
 |---|---|---|
-| Progress of a running job: speed, elapsed time, time left, the file it's at, and the download | Done | The file since 1.2.1. Since 1.3.7, the average speed, and the time left for copying and verifying, by the average and by the last 30 seconds. Since 1.3.9, the elapsed time, and how long each job took in the history |
+| Progress of a running job: speed, elapsed time, time left, the file it's at, and the download | Done | The file since 1.2.1. Since 1.3.7, the average speed, and the time left for copying and verifying, by the average and by the last 30 seconds. Since 1.3.10, the elapsed time, and how long each job took in the history. After a job, Overview only shows the numbers of that job. The totals for all tapes are on the Files screen |
 | History of every job, with the files that had problems | Done | |
 | Icon next to the clock, and messages when something is finished or needs you | Done | On Linux since 1.0.4 |
 | Keeps the computer awake during a job | Done | On Linux since 1.0.4 |

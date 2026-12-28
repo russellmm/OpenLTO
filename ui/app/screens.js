@@ -202,13 +202,16 @@ const elapsed = j => { const all = j.elapsed || 0, part = j.need ? all : j.elaps
 /** By the average speed since the start, and below that, by the speed of the last 30 seconds. */
 const timeLeft = (name, l) => [`${name} (avg)`, l?.average == null ? '–' : l.average ? time(l.average) : 'Done', l?.lately ? `Last 30 sec: ${time(l.lately)}` : ''];
 
+/** The numbers of a job that's over, and of nothing else. What's on all tapes is on the Files screen. */
+const finishedFacts = r => !r ? [] : [...r.kind === 'test' ? [['Test data', size(r.done.bytes)]] : [[{ restore: 'Files restored', check: r.part ? 'Files verified' : 'Files checked', copy: 'Files copied' }[r.kind] || 'Files written', number(r.done.files)], ['Size', size(r.done.bytes), r.took ? `${size(r.took)} on tape` : '']], ['Time taken', r.ended > r.started ? passed(r.ended - r.started) : '–'], [r.tapes?.length > 1 ? 'Tapes' : 'Tape', r.tapes?.length > 1 ? r.tapes.join(', ') : r.tape_name]];
+
 const PAGES = {
   overview() {
-    const j = data.job, [text, picture] = j ? working(j) : finished(data.activity[0]), last = data.activity.find(r => r.kind === 'backup' && r.result !== 'run');
+    const j = data.job, [text, picture] = j ? working(j) : finished(data.activity[0]);
     const buffer = j?.kind === 'backup' && j.step === 'writing' ? `Memory buffer: ${Math.min(100, Math.round(j.buffer * 100))}%` : '';
     const facts = j ? [j.download && ['winding', 'writing'].includes(j.step) ? ['Download', j.download.done >= j.download.all ? 'Done' : j.download.speed == null ? '–' : `${size(j.download.speed)}/s`, j.speed && !j.download.waiting ? `tape ${size(j.speed)}/s` : ''] : ['Speed', perSecond(j.speed), buffer], [j.download ? 'Average tape speed' : 'Average speed', perSecond(j.average), j.download ? buffer : ''], elapsed(j), ...j.copying ? [timeLeft('Time left copying', j.copying), timeLeft('Time left verifying', j.verifying)] : [timeLeft('Time left', j.left)], j.kind === 'test' ? ['Drive temperature', data.drive?.temperature == null ? '–' : `${data.drive.temperature} °C`] : ['Files', number(j.done.files), j.all.files ? `of ${number(j.all.files)}` : '']]
-      : [['Files on tape', number(data.tapes.reduce((a, t) => a + t.used.files, 0))], ['Total size', size(data.tapes.reduce((a, t) => a + t.used.bytes, 0)), data.tapes.some(t => t.real && t.used.files) ? `${size(data.tapes.reduce((a, t) => a + (t.real && t.capacity ? t.capacity - t.free : t.used.bytes), 0))} on tape` : ''], ['Tapes', number(data.tapes.length)], ['Last backup', last ? when(last.started) : 'None yet']];
-    return html`<section class="field"><div data-key="${j ? 'job' : 'idle'}">${text}</div><div data-key="${j ? 'job' : 'idle'}">${picture}</div></section><dl class="facts ${j ? 'many' : ''}" style="--n:${facts.length}">${facts.map(([a, b, c]) => html`<div><dt>${a}</dt><dd>${b} ${c ? html`<small>${c}</small>` : ''}</dd></div>`)}</dl>${page(html`${plansCard()}
+      : finishedFacts(data.activity[0]);
+    return html`<section class="field"><div data-key="${j ? 'job' : 'idle'}">${text}</div><div data-key="${j ? 'job' : 'idle'}">${picture}</div></section>${facts.length ? html`<dl class="facts ${j ? 'many' : ''}" style="--n:${facts.length}">${facts.map(([a, b, c]) => html`<div><dt>${a}</dt><dd>${b} ${c ? html`<small>${c}</small>` : ''}</dd></div>`)}</dl>` : ''}${page(html`${plansCard()}
       <div class="tiles">${backupsCard()}<section class="card" data-key="drive">${driveCard()}</section>${safetyCard()}${lookCard()}</div>`)}`;
   },
   backup() {
