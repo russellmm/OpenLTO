@@ -50,7 +50,7 @@ main{overflow:auto;padding:0 0 32px;min-height:0}
 table{width:100%;border-collapse:collapse}th{text-align:left;font-weight:550;font-size:13px;color:var(--soft);padding:0 12px 8px 0}
 td{border-top:1px solid var(--line);padding:11px 12px 11px 0;vertical-align:middle}td:last-child,th:last-child{padding-right:0}td.num:not(:last-child),th.num:not(:last-child){padding-right:36px}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .grid{overflow-x:auto;padding:4px;margin:-4px}.scroll>.grid{margin:0;padding:0 2px}
-th{position:relative}.sized{table-layout:fixed;min-width:100%}.sized th,.sized td{overflow:hidden;text-overflow:ellipsis}
+th{position:relative}table:not(.sized) th,table:not(.sized) th button{overflow-wrap:normal}.sized{table-layout:fixed;min-width:100%}.sized th,.sized td{overflow:hidden;text-overflow:ellipsis}
 .grip{position:absolute;top:-4px;bottom:4px;right:0;width:13px;cursor:col-resize;touch-action:none;user-select:none}.grip::after{content:"";position:absolute;top:4px;bottom:4px;left:6px;width:1px;background:var(--line)}.grip:hover::after,.grip:focus-visible::after{width:3px;left:5px;border-radius:2px;background:var(--brand)}.grip:focus-visible{outline:0}
 [data-resizing],[data-resizing] *{cursor:col-resize!important;user-select:none}
 .fitting{table-layout:auto!important;width:max-content!important;min-width:0!important;--size:max-content!important;--count:max-content!important}.fitting col{width:auto!important}.fitting th,.fitting td,.fitting button.plain{white-space:nowrap!important}

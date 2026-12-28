@@ -27,6 +27,10 @@ export function lately(folder) {
 }
 // A pretend tape doesn't compress anything. This gives the made-up files the sizes on tape that such files usually have.
 export function packed(folder) {
+  // And it's faster than a real one.
+  const past = `${folder}/activity.json`, jobs = JSON.parse(fs.readFileSync(past, 'utf8'));
+  for (const a of jobs) if (a.ended) a.started = Math.min(a.started, a.ended - Math.round(60 + a.done.bytes / (a.checked ? 78e6 : 155e6)));
+  fs.writeFileSync(past, JSON.stringify(jobs, null, 1));
   const share = (name, n) => /\.jpg$/i.test(name) ? .985 + n % 7 / 1000 : /\.cr3$/i.test(name) ? .91 + n % 9 / 200 : /\.(mov|mp4)$/i.test(name) ? .996 : .55;
   const rough = { 'Family archive 2005–2018': .93, 'Family archive, copy': .93, 'Video projects': .99, 'Client work 2024': .81, 'Old backup tape': .74 }, file = `${folder}/tapes.json`, tapes = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const t of tapes) {
