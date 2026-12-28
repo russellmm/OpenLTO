@@ -17,7 +17,7 @@ def build():
         caps.append([t,None,text])
     seg(4.2,kind='title')
     folder=IN
-    for name in ('choose','live','green','internet','rest'):
+    for name in ('choose','live','green','later','internet','rest'):
         for e in json.load(open(f'{folder}/{name}.json',encoding='utf-8')):
             if 'say' in e: cap(e['say'])
             elif 'live' in e:
@@ -32,7 +32,7 @@ def build():
             else:
                 img=f"{folder}/{e['img']}"; img=BAD.get(e['img'],img)
                 seg(e['secs'],kind='ui',img=img,move=e.get('move'),still=e.get('still'),zoom=e.get('zoom'))
-        if name in('green','internet'): seg(.01,kind='gap')
+        if name in('green','later','internet'): seg(.01,kind='gap')
     caps[-1][1]=t
     seg(8.2,kind='more'); seg(5.2,kind='end')
     return segs,caps,t
@@ -87,7 +87,7 @@ def cards(kind,t,d):
     else:
         a=ease(t/.6)*ease((d-t)/1.1); g=logo(190); im.paste(g,(W//2-95,250),g.getchannel('A').point(lambda v:int(v*a)))
         text(im,(W/2,560),'OpenLTO',font('seguisb',104),alpha=a); text(im,(W/2,672),'Back up to tape, and get your files back',font('segoeui',46),(226,212,236),ease((t-.4)/.6)*ease((d-t)/1.1))
-        text(im,(W/2,790),'Free, for Windows and Linux: github.com/russellmm/OpenLTO',font('segoeui',38),(255,255,255),ease((t-.7)/.6)*ease((d-t)/1.1)); text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up. It shows version 1.3.5 (built Dec 26, 2026).',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
+        text(im,(W/2,790),'Free, for Windows and Linux: github.com/russellmm/OpenLTO',font('segoeui',38),(255,255,255),ease((t-.7)/.6)*ease((d-t)/1.1)); text(im,(W/2,1000),'The files, tapes and tape drive in this video are made up. It shows version 1.3.11 (built Dec 27, 2026).',font('segoeui',28),(176,158,190),ease((t-.8)/.6)*ease((d-t)/1.1))
     return im
 CUR=[(0,0),(0,17),(4,13.3),(6.8,19.6),(9.6,18.4),(6.9,12.2),(12.2,12.2)]
 def view(s,t):  # The part of the window that's shown: x, y and width in CSS pixels
