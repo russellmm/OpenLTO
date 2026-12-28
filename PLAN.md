@@ -107,6 +107,7 @@
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
 | The day of the build next to every version number | Done | Since 1.3.3. `VERSION` in `crates/engine/src/lib.rs`; the build scripts set `OPENLTO_BUILT` |
 | Temperature of the SAS card | Done | Also while the tape drive is off. Windows: LSI SAS2 cards (since 1.0.10). Linux 7.3 or newer: from the driver's own sensor in `/sys`, without root (since 1.3.2) |
+| The drive's readings for other programs, such as a hardware monitor | Done | Since 1.3.13. A program that asks the drive during a backup could catch the news about a failed write, which the drive only gives once. So as long as OpenLTO has the drive open, a small text file says so, with the temperature, warnings and history that OpenLTO heard: `crates/bridge/src/share.rs`. No extra commands go to the drive |
 | Stops a job if the drive gets too hot | Done | At 57 °C, which is OpenLTO's own limit (HP has none for LTO-6, and wants LTO-5 drives below 65 °C), or when the drive itself warns. It says so in the window from 55 °C |
 | More than one drive | Not yet | |
 | Tape libraries and autoloaders | Not planned | |

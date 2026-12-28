@@ -78,6 +78,7 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 - Get a reminder when a tape hasn't been checked in a long time.
 - See the drive's own warnings during every job, in plain English and with what to do about them. They stay with the job and in the tape's history. If the drive gets too hot, OpenLTO stops safely.
 - Watch the drive's temperature, errors and hours of use, and know when it needs cleaning. OpenLTO also shows how warm the SAS card is, even while the drive is off. On Windows, that works with LSI SAS2 cards. On Linux, it takes Linux 7.3 or newer and an LSI or Broadcom card.
+- Other programs on your computer, such as a hardware monitor, can show the drive's temperature and warnings during a job without getting in the way of it. [How that works](crates/bridge/src/share.rs) is described for developers.
 - Test a tape or the drive, and measure the speed.
 - Copy a tape to another one and verify it, even with only one drive. The files can wait in memory in between, so your SSD is spared.
 - Print labels and a list of what's on a tape.
