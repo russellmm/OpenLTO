@@ -12,6 +12,7 @@ mod guard;
 pub mod large;
 #[cfg(windows)]
 mod pipe;
+pub mod share;
 pub mod wire;
 
 pub use guard::Guard;
@@ -22,8 +23,14 @@ use openlto_scsi::{Completion, Data, Device, Error, Found, Result, Transport};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-/// A drive, reached directly or through the helper.
-pub enum Link {
+/// An open drive. Other programs can see that it's in use, and what it says about itself (see [`share`]).
+pub struct Link {
+    way: Way,
+    shared: Option<share::Shared>,
+}
+
+/// Directly or through the helper.
+enum Way {
     Direct(Device),
     #[cfg(windows)]
     Helper(wire::Remote<std::fs::File>),
@@ -46,7 +53,37 @@ static SLOW: LazyLock<Option<Mutex<Slow>>> = LazyLock::new(|| {
 });
 
 impl Transport for Link {
-    fn execute(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
+    fn execute(&mut self, cdb: &[u8], mut data: Data<'_>, timeout: Duration) -> Result<Completion> {
+        let again = match &mut data {
+            Data::None => Data::None,
+            Data::In(b) => Data::In(b),
+            Data::Out(b) => Data::Out(b),
+        };
+        let done = self.timed(cdb, again, timeout);
+        if let (Some(s), Ok(c), Data::In(b)) = (&mut self.shared, &done, &data) {
+            if c.status == openlto_scsi::status::GOOD {
+                s.hear(cdb, &b[..c.transferred.min(b.len())]);
+            }
+        }
+        done
+    }
+    fn max_transfer(&self) -> Option<usize> {
+        match &self.way {
+            Way::Direct(d) => d.max_transfer(),
+            #[cfg(windows)]
+            Way::Helper(r) => r.max_transfer(),
+            #[cfg(target_os = "linux")]
+            Way::Large(l) => l.max_transfer(),
+        }
+    }
+}
+
+impl Link {
+    fn new(way: Way, path: &str) -> Link {
+        Link { way, shared: share::Shared::begin(&share::folder(), path).ok() }
+    }
+
+    fn timed(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
         let Some(slow) = &*SLOW else { return self.pass(cdb, data, timeout) };
         let start = Instant::now();
         let done = self.pass(cdb, data, timeout);
@@ -59,25 +96,14 @@ impl Transport for Link {
         s.idle_since = Instant::now();
         done
     }
-    fn max_transfer(&self) -> Option<usize> {
-        match self {
-            Link::Direct(d) => d.max_transfer(),
-            #[cfg(windows)]
-            Link::Helper(r) => r.max_transfer(),
-            #[cfg(target_os = "linux")]
-            Link::Large(l) => l.max_transfer(),
-        }
-    }
-}
 
-impl Link {
     fn pass(&mut self, cdb: &[u8], data: Data<'_>, timeout: Duration) -> Result<Completion> {
-        match self {
-            Link::Direct(d) => d.execute(cdb, data, timeout),
+        match &mut self.way {
+            Way::Direct(d) => d.execute(cdb, data, timeout),
             #[cfg(windows)]
-            Link::Helper(r) => r.execute(cdb, data, timeout),
+            Way::Helper(r) => r.execute(cdb, data, timeout),
             #[cfg(target_os = "linux")]
-            Link::Large(l) => l.execute(cdb, data, timeout),
+            Way::Large(l) => l.execute(cdb, data, timeout),
         }
     }
 }
@@ -123,13 +149,14 @@ pub fn open(path: &str) -> Result<Link> {
     #[cfg(windows)]
     if let Some(mut r) = helper()? {
         r.open(path)?;
-        return Ok(Link::Helper(r));
+        return Ok(Link::new(Way::Helper(r), path));
     }
     let drive = open_directly(path)?;
     #[cfg(target_os = "linux")]
-    return Ok(large::Large::wrap(path, drive).map_or_else(Link::Direct, Link::Large));
+    let way = large::Large::wrap(path, drive).map_or_else(Way::Direct, Way::Large);
     #[cfg(not(target_os = "linux"))]
-    Ok(Link::Direct(drive))
+    let way = Way::Direct(drive);
+    Ok(Link::new(way, path))
 }
 
 /// Whether blocks of 512 KB may be used where Linux doesn't move them the usual way. Means nothing elsewhere.
