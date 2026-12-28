@@ -31,7 +31,7 @@ const NO_PREVIEW = {
   gone: 'There’s no preview because the original file isn’t in this folder anymore. To get one, put the tape in and click “Check every file” on the Tapes screen.',
   away: 'There’s no preview because the drive this file was on isn’t connected. To get one, connect the drive, or put the tape in and click “Check every file” on the Tapes screen.',
   changed: 'There’s no preview because the original file has changed since this backup. To get one, put the tape in and click “Check every file” on the Tapes screen.',
-  windows: 'There’s no preview yet. Previews of videos and raw photos can only be made in Windows.',
+  windows: 'There’s no preview yet. Previews of raw photos and some videos can only be made in Windows.',
   failed: 'There’s no preview because OpenLTO couldn’t open the original as a picture or video. It may be damaged or in a format OpenLTO can’t show.',
   soon: 'OpenLTO hasn’t made a preview of this file yet. It makes them while no tape is in use.',
 };

@@ -172,7 +172,7 @@ impl Eyes for FromTape {
         let kind = openlto_engine::choose::file_type(path);
         let video = super::is_video(&kind);
         // The list of files on the tape is newer than OpenLTO's own.
-        if length == 0 || length != want.size as u64 || !video && length > PHOTO || !cfg!(windows) && !SIMPLE.contains(&kind.as_str()) || self.previews.known(&want) {
+        if length == 0 || length != want.size as u64 || !video && length > PHOTO || !cfg!(windows) && !SIMPLE.contains(&kind.as_str()) && !super::OWN.contains(&kind.as_str()) || self.previews.known(&want) {
             return false;
         }
         let room = if video && length > VIDEO { START } else { length as usize };

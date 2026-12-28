@@ -5,7 +5,9 @@
 //! The pictures are in a database of their own. If it's lost, they're made again the same way.
 
 mod from_tape;
+mod h264;
 pub mod maker;
+mod video;
 pub use from_tape::FromTape;
 use maker::{Job, Maker};
 
@@ -48,6 +50,24 @@ const AGAIN: Duration = Duration::from_secs(60);
 const VIDEOS: usize = 20;
 /// What OpenLTO can open without Windows.
 const SIMPLE: &[&str] = &[".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".bmp", ".webp"];
+
+/// Videos in this kind of file may have pictures that OpenLTO can decode by itself. Those that nobody could make a preview of
+/// before 1.3.12 get another try.
+const OWN: &[&str] = &[".mp4", ".mov", ".m4v"];
+const AGAIN_ONCE: &str = "BEGIN IMMEDIATE;
+    DELETE FROM pictures WHERE key IN (SELECT key FROM tried WHERE NOT made AND (key LIKE '%.mp4|%' OR key LIKE '%.mov|%' OR key LIKE '%.m4v|%'));
+    PRAGMA user_version = 1;
+    COMMIT;";
+
+/// By OpenLTO itself, for what the system can't decode.
+fn own(file: &dyn video::Source, kind: &str) -> Option<image::RgbImage> {
+    OWN.contains(&kind).then(|| video::preview(file))?
+}
+
+fn own_file(path: &Path) -> Option<image::RgbImage> {
+    let kind = openlto_engine::choose::file_type(&path.to_string_lossy());
+    OWN.contains(&kind.as_str()).then(|| own(&std::fs::File::open(path).ok()?, &kind))?
+}
 
 fn is_video(kind: &str) -> bool {
     TYPES.iter().position(|t| *t == kind).is_some_and(|i| i >= VIDEOS)
@@ -96,6 +116,8 @@ pub struct Previews {
     tried: Mutex<Option<HashMap<u64, bool>>>,
     /// The list of files it went through completely, by its number, and when.
     looked: Mutex<Option<(u64, Instant)>>,
+    /// Those that this system can't make one of, by their signs. Another one may, so it isn't written down.
+    not_here: Mutex<HashSet<u64>>,
     path: PathBuf,
     busy: AtomicBool,
     /// Somebody turned previews off, or closed the window.
@@ -105,7 +127,7 @@ pub struct Previews {
 impl Previews {
     pub fn new(folder: &Path) -> Previews {
         picture::clean_up(&std::env::temp_dir());
-        Previews { db: Mutex::new(None), tried: Mutex::new(None), looked: Mutex::new(None), path: folder.join("previews.db"), busy: AtomicBool::new(false), stop: AtomicBool::new(false) }
+        Previews { db: Mutex::new(None), tried: Mutex::new(None), looked: Mutex::new(None), not_here: Mutex::default(), path: folder.join("previews.db"), busy: AtomicBool::new(false), stop: AtomicBool::new(false) }
     }
 
     fn with<T>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Answer<T> {
@@ -119,6 +141,9 @@ impl Previews {
                 c.execute_batch("CREATE TABLE IF NOT EXISTS pictures(key TEXT PRIMARY KEY, jpg BLOB) WITHOUT ROWID;")?;
                 if !c.table_exists(None, "tried")? {
                     c.execute_batch(TRIED)?;
+                }
+                if c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < 1 {
+                    c.execute_batch(AGAIN_ONCE)?;
                 }
                 Ok(c)
             };
@@ -274,7 +299,7 @@ impl Previews {
                 through = true;
                 if me.known(&w) {
                     used += 1;
-                } else {
+                } else if !lock(&me.not_here).contains(&w.sign()) {
                     // One that's gone or changed isn't noted: its drive may only be missing right now.
                     if let Some(path) = w.there() {
                         // If nobody can make any right now, that says nothing about this file.
@@ -283,6 +308,7 @@ impl Previews {
                             return false;
                         };
                         if jpg.is_none() && !from_tape::sure(&openlto_engine::choose::file_type(&w.path)) {
+                            lock(&me.not_here).insert(w.sign());
                             return true;
                         }
                         used += 1;
@@ -356,9 +382,12 @@ mod picture {
         }
     }
     pub fn of(path: &std::path::Path) -> Option<image::RgbImage> {
-        super::simple(path)
+        super::simple(path).or_else(|| super::own_file(path))
     }
     pub fn from_piece(p: &std::sync::Arc<super::from_tape::Piece>) -> Option<image::RgbImage> {
+        if super::is_video(&p.kind) {
+            return super::own(&**p, &p.kind);
+        }
         super::small(image::ImageReader::new(std::io::Cursor::new(&p.start[..])))
     }
 }
@@ -408,7 +437,7 @@ mod picture {
     /// The same picture the Explorer shows, which it also has for videos and for raw photos. If it has none, OpenLTO tries
     /// by itself.
     pub fn of(path: &Path) -> Option<image::RgbImage> {
-        shell(path).or_else(|| super::simple(path))
+        shell(path).or_else(|| super::simple(path)).or_else(|| super::own_file(path))
     }
 
     /// What Windows has to look at gets there from memory. Nothing is written to a disk, since a whole tape of videos would
@@ -421,7 +450,7 @@ mod picture {
         }
         let stream: IStream = Held { piece: p.clone(), at: AtomicU64::new(0) }.into();
         if super::is_video(&p.kind) {
-            return frame(&stream, &p.kind).ok();
+            return frame(&stream, &p.kind).ok().or_else(|| super::own(&**p, &p.kind));
         }
         unsafe {
             // Whoever makes the Explorer's pictures of this kind of file.
@@ -672,6 +701,27 @@ mod tests {
     }
 
     /// How much reaches the disk, for files Windows has to look at. PICTURES is one large video, looked at 40 times.
+    /// For comparing with another decoder: the three planes of the picture that's taken from VIDEO, in the file OUT.
+    #[test]
+    #[ignore]
+    fn planes_of_a_video() {
+        for (video, out) in std::env::var("VIDEO").unwrap().split('|').zip(std::env::var("OUT").unwrap().split('|')) {
+            let begun = std::time::Instant::now();
+            let made = video::decoded(&std::fs::File::open(video).unwrap());
+            let took = begun.elapsed();
+            let small = video::preview(&std::fs::File::open(video).unwrap());
+            println!("{video}: {:?} {took:?}, preview {:?} in {:?}", made.as_ref().map(|p| (p.width, p.shown, p.bits, p.full, p.matrix)), small.as_ref().map(|p| p.dimensions()), begun.elapsed() - took);
+            if let Some(p) = small {
+                p.save(format!("{out}.png")).unwrap();
+            }
+            // Only the small one, for many at once.
+            if let Some(p) = made.filter(|_| !out.ends_with("small")) {
+                let data: Vec<u8> = p.planes.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                std::fs::write(out, data).unwrap();
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn how_much_is_written() {

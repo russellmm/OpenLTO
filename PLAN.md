@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-27, version 1.3.11):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-27, version 1.3.12):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -66,7 +66,7 @@
 | Says which tapes are needed, and asks for them | Done | |
 | Read LTFS tapes from any program | Done | |
 | Restore from tapes written by Uranium Backup | Done | Tried with version 9.8.3 |
-| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Linux only makes them for common picture types. Tried with 29,000 photos and videos from a real tape, 19,000 of them raw photos (2026-12-27). Windows made none for about a quarter of the videos. On Windows, a process without administrator rights makes them (1.0.8) |
+| Small previews of photos and videos | Done | From the originals, or from the tape during a check. Tried with 29,000 photos and videos from a real tape, 19,000 of them raw photos (2026-12-27). H.264 videos that the system can't open, such as the 10-bit 4:2:2 ones of many cameras, are decoded by OpenLTO itself since 1.3.12: `crates/service/src/previews/h264.rs`. Tried with 649 of those. Linux makes them for common picture types and H.264 videos in MP4 or MOV files. On Windows, a process without administrator rights makes them (1.0.8) |
 | Check every file on a tape without restoring | Done | |
 | Verify a backup later, without reading the rest of the tape | Done | Since 1.3.8. "Verify" on the Back up screen reads what one backup still needs, and "Verify now" on the Tapes screen does that for a whole tape |
 | See whether a tape is verified | Done | Since 1.3.8, in the list of tapes: yes, partly or not yet |

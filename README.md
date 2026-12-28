@@ -60,7 +60,7 @@ AI models are large, rarely change, and can disappear from the internet. OpenLTO
 ![The Files screen, with previews of photos](docs/pictures/files.png)
 
 - Look through every file on every tape, without putting a tape in. Search by name, type, tape or folder.
-- See small previews of your photos and videos. If the originals are gone, OpenLTO makes them from the tape while it checks it.
+- See small previews of your photos and videos, including 10-bit H.264 from cameras, which Windows itself can't show. If the originals are gone, OpenLTO makes them from the tape while it checks it.
 - See how large your files are, and how much of the tape they take after the drive has compressed them.
 - See which tapes a file is on, how many versions there are, and where you keep each tape.
 - Restore a whole backup, a folder or a single file, to where it was or somewhere else.
@@ -159,7 +159,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 ## Good to know
 
 - **It's new.** Backups, checks and restores work on the real drive, and so does encryption. So does copying one tape to another, and a backup that continues on a second tape, both tried with 47,000 files. For that last test, the first tape only seemed full: filling a whole real tape is still to come. The largest backup so far was 1.90 TB on one tape, copied and verified without problems. Making two copies of a backup on two tapes has only been tried with pretend tapes. Keep another copy of anything important.
-- On Linux, OpenLTO has worked with the real drive since 1.3.1, tried with backups of up to 221 GB and small restores. A tape written on Linux has been read on Windows. Taking one from Windows to Linux hasn't been tried yet. Files that other programs have open, and previews of videos and raw photos, only work on Windows.
+- On Linux, OpenLTO has worked with the real drive since 1.3.1, tried with backups of up to 221 GB and small restores. A tape written on Linux has been read on Windows. Taking one from Windows to Linux hasn't been tried yet. Files that other programs have open, and previews of raw photos and some videos, only work on Windows.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
 - Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with a model of 510 GB, including two files of 101 GB that were larger than the memory for downloads. A slow connection is still to come.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
