@@ -12,7 +12,7 @@ mkdir -p "$here/dist"
 mkdir -m 700 "$copy" 2>/dev/null || true
 if [ -L "$copy" ] || [ ! -d "$copy" ] || [ ! -O "$copy" ]; then echo "$copy belongs to somebody else." >&2; exit 1; fi
 chmod 700 "$copy"
-rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude .secrets --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
+rsync -a --chmod=u+rwX --delete --exclude target --exclude /crates/app/gen --exclude target-lint --exclude .git --exclude .secrets --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
 # Folder names from this computer stay out of the programs.
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=home"$'\x1f'"--remap-path-prefix=$copy=openlto"

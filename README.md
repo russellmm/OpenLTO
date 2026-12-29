@@ -123,7 +123,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 **[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To remove it, use **Installed apps** in Windows' settings; your list of tapes and backups stays. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
@@ -141,7 +141,7 @@ You need [Rust](https://rustup.rs). On Linux, you also need the [libraries for T
 cargo build --release -p openlto-app
 ```
 
-The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). To make the downloads yourself, use `tools/build-windows.sh` (in Git Bash) and `tools/build-linux.sh`. If Windows is on the same computer, `tools/build-windows-on-linux.sh` builds the setup file from Linux. They put the setup file and the packages in the `dist` folder. To run the tests, which use pretend tapes and never touch a real drive:
+The program is `target/release/openlto-window` (`openlto-window.exe` on Windows). To make the downloads yourself, use `tools/build-windows.sh` (in Git Bash, with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7 or newer) and `tools/build-linux.sh`. If Windows is on the same computer, `tools/build-windows-on-linux.sh` builds the setup file from Linux. They put the setup file and the packages in the `dist` folder. To run the tests, which use pretend tapes and never touch a real drive:
 
 ```
 cargo test --workspace

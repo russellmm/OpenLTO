@@ -68,8 +68,9 @@ fn settle(app: &tauri::AppHandle, home: Home) {
     let on = home.in_background();
     let handle = app.clone();
     background::icon(&handle, on);
-    // Windows and Linux can use the same settings, but each starts its own programs.
-    if home.moved() && std::env::var_os("OPENLTO_DATA").is_none() {
+    // Windows and Linux can use the same settings, but each starts its own programs. On Windows, the installer takes away how
+    // older versions started. Nothing is written if it's already right.
+    if (cfg!(windows) || home.moved()) && std::env::var_os("OPENLTO_DATA").is_none() {
         std::thread::spawn(move || drop(at_sign_in(on)));
     }
     home.keep_time(move |news| background::tell(&handle, &news));

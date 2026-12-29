@@ -2,7 +2,7 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-27, version 1.3.13):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-29, version 1.3.14):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
@@ -126,7 +126,7 @@
 | Shows how much space OpenLTO's data takes, and moves it to another drive | Done | About 0.3 KB for each file on tape, since the lists are compressed (1.0.14) |
 | Windows and Linux on the same computer use the same data | Done | In real use from both since 2026-12-26 |
 | Lists as spreadsheets | Done | |
-| Setup file for Windows; `.deb` and `.tar.gz` for Linux | Done | |
+| Setup file for Windows; `.deb` and `.tar.gz` for Linux | Done | Since 1.3.14, the setup file is a regular installer, made with Inno Setup (`packaging/windows/openlto.iss`). Before, OpenLTO installed itself. `tools/check-setup.sh` installs, opens, updates and removes a stand-in for real |
 | Command line | Partly | Formatting, backing up, listing, checking, restoring, and the drive's health |
 | Finish safely when the power goes out (UPS) | Not yet | |
 | Email reports | Not yet | |
@@ -200,7 +200,7 @@ These are requirements, each with its own automatic test.
 | Part | Choice | Why |
 |---|---|---|
 | Interface | Tauri v2 with plain HTML, CSS and JavaScript | One interface for both systems |
-| Rights | On Windows, the window runs as administrator, approved once during setup. On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights. For blocks of 512 KB in Linux behind Thunderbolt, a second copy with root's rights passes on blocks and nothing else, while a job needs it (1.3.1) |
+| Rights | On Windows, the window runs as administrator, approved once during setup. The installer makes the Task Scheduler entry for that, which only runs when OpenLTO is opened. For starting at sign-in, OpenLTO is in Windows' usual list of startup apps. Until 1.3.13, OpenLTO made both entries itself and renewed one at every start, and Microsoft Defender removed it for that kind of behavior on one computer (2026-12-28). On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights. For blocks of 512 KB in Linux behind Thunderbolt, a second copy with root's rights passes on blocks and nothing else, while a job needs it (1.3.1) |
 | Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |

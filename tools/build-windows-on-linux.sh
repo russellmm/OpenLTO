@@ -4,8 +4,8 @@
 #   WINDOWS=/path/to/the/Windows/drive bash tools/build-windows-on-linux.sh
 # With "test" at the end, it builds the tests instead, and runs them in Wine. Six of them fail there, because Wine doesn't have what
 # they need: hidden and system marks, links to folders, thumbnails, messages, and programs with fewer rights.
-# The compilers are only read from the Windows drive: Rust's Windows library, and Microsoft's
-# C and resource compilers and libraries. Microsoft's programs run in Wine, in a profile of their own. Rust and its linker run on
+# The compilers are only read from the Windows drive: Rust's Windows library, Microsoft's
+# C and resource compilers and libraries, and Inno Setup. Microsoft's programs and Inno Setup run in Wine, in a profile of their own. Rust and its linker run on
 # Linux. Nothing is installed. The setup file can't be tried without Windows.
 set -euo pipefail
 source "$HOME/.cargo/env" 2>/dev/null || true
@@ -77,7 +77,7 @@ mkdir -p "$here/dist"
 mkdir -m 700 "$copy" 2>/dev/null || true
 if [ -L "$copy" ] || [ ! -d "$copy" ] || [ ! -O "$copy" ]; then echo "$copy belongs to somebody else." >&2; exit 1; fi
 chmod 700 "$copy"
-rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude .secrets --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
+rsync -a --chmod=u+rwX --delete --exclude target --exclude /crates/app/gen --exclude target-lint --exclude .git --exclude .secrets --exclude dist --exclude docs --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
 separator=$'\x1f'
 flags=("--sysroot=$made/sysroot" "-Lnative=$made/lib" "--remap-path-prefix=$HOME=home" "--remap-path-prefix=$copy=openlto" "--remap-path-prefix=$drive/Users=users")
@@ -100,6 +100,8 @@ for name in "$(basename "$HOME")" "$(basename "$(dirname "$(dirname "$(dirname "
         if grep -aqiE "[/\\\\]$name[/\\\\]" "$program" || iconv -f UTF-16LE -t UTF-8 -c "$program" 2>/dev/null | grep -aqiE "[/\\\\]$name[/\\\\]"; then echo "$program has a user folder in it." >&2; exit 1; fi
     done
 done
-cp "$built/openlto-window.exe" "$here/dist/OpenLTO-Setup.exe"
 python3 tools/licenses.py $triple "$here/dist/OpenLTO-licenses-windows.txt"
+inno=$(newest "$drive"/Users/*/AppData/Local/Programs/Inno\ Setup\ 6/ISCC.exe "$drive"/Program\ Files*/Inno\ Setup\ 6/ISCC.exe) || missing "Inno Setup 6"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+wine "$inno" /Q "/DVersion=$version" "/DDay=$(LC_ALL=C date -d "$OPENLTO_BUILT" +'%b %-d, %Y')" "/DProgram=$(windows "$built/openlto-window.exe")" "/DLicenses=$(windows "$here/dist/OpenLTO-licenses-windows.txt")" "/DOut=$(windows "$here/dist")" "$(windows "$here/packaging/windows/openlto.iss")"
 ls -la "$here/dist"

@@ -11,7 +11,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 copy="$HOME/openlto-build"
 bin="$HOME/ltfs-reference/install/bin"
 mkdir -p "$copy"
-rsync -a --delete --exclude target --exclude target-lint --exclude .git --exclude '*.vtape' "$here/" "$copy/"
+rsync -a --chmod=u+rwX --delete --exclude target --exclude /crates/app/gen --exclude target-lint --exclude .git --exclude '*.vtape' "$here/" "$copy/"
 cd "$copy"
 cargo build -q -p openlto-ltfs --example interop
 cargo build -q -p openlto-cli
