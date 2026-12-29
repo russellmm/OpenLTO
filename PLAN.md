@@ -127,6 +127,7 @@
 | Windows and Linux on the same computer use the same data | Done | In real use from both since 2026-12-26 |
 | Lists as spreadsheets | Done | |
 | Setup file for Windows; `.deb` and `.tar.gz` for Linux | Done | Since 1.3.14, the setup file is a regular installer, made with Inno Setup (`packaging/windows/openlto.iss`). Before, OpenLTO installed itself. `tools/check-setup.sh` installs, opens, updates and removes a stand-in for real |
+| A signed setup file for Windows | Not yet | Without a signature, Windows may warn about the download. That takes a certificate |
 | Command line | Partly | Formatting, backing up, listing, checking, restoring, and the drive's health |
 | Finish safely when the power goes out (UPS) | Not yet | |
 | Email reports | Not yet | |
@@ -200,12 +201,12 @@ These are requirements, each with its own automatic test.
 | Part | Choice | Why |
 |---|---|---|
 | Interface | Tauri v2 with plain HTML, CSS and JavaScript | One interface for both systems |
-| Rights | On Windows, the window runs as administrator, approved once during setup. The installer makes the Task Scheduler entry for that, which only runs when OpenLTO is opened. For starting at sign-in, OpenLTO is in Windows' usual list of startup apps. Until 1.3.13, OpenLTO made both entries itself and renewed one at every start, and Microsoft Defender removed it for that kind of behavior on one computer (2026-12-28). On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights. For blocks of 512 KB in Linux behind Thunderbolt, a second copy with root's rights passes on blocks and nothing else, while a job needs it (1.3.1) |
+| Rights | On Windows, the window runs as administrator, approved once during setup. The installer makes the Task Scheduler entry for that, which only runs when OpenLTO is opened. For starting at sign-in, OpenLTO is in Windows' usual list of startup apps. Until 1.3.13, OpenLTO made both entries itself and renewed one at every start, and Microsoft Defender removed it for that kind of behavior on one computer (2026-12-28). On the same computer, Defender left 1.3.14 alone when it started at sign-in (2026-12-29). On Linux, a rule in the package lets whoever is signed in use the tape drive | One program, without a separate helper or service. For previews, it starts itself a second time without those rights. For blocks of 512 KB in Linux behind Thunderbolt, a second copy with root's rights passes on blocks and nothing else, while a job needs it (1.3.1) |
 | Drive access | SCSI commands sent directly: `SCSI_PASS_THROUGH_DIRECT` on Windows, `SG_IO` on Linux | Nearly all the drive code is shared |
 | Tape format | Our own LTFS 2.4 code, checked both ways against the standard LTFS program | The existing LTFS source has no supported Windows version, and it's a mounted file system, not a streaming backup |
 | List of files | SQLite, made from the tapes' own lists | Fast search over a million files, and nothing is lost if it's gone |
 | Downloads | `ureq` with `rustls`, over eight connections into memory. The backups only know "a file from somewhere" | Nothing is ever saved on a disk, and other kinds of websites can be added |
-| Previews | What the system can open, and a small H.264 decoder of our own for one picture of a video | Windows can't open 10-bit 4:2:2, and nobody should have to install a codec |
+| Previews | What the system can open, and a small H.264 decoder of our own for one picture of a video | Windows can't open 10-bit 4:2:2, and you shouldn't have to install a codec for it |
 | Virtual tape | A file that behaves like the drive, including its errors | Most of the program is built and tested without wearing out tapes |
 
 ### What a tape looks like

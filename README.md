@@ -115,7 +115,7 @@ Tapes work in both as well. Linux may limit a drive that's connected through Thu
 - **A SAS or Fibre Channel card for the drive,** with its normal Windows or Linux driver. The tape drive itself doesn't need one.
 - **Windows 10 or 11, or Linux** with WebKitGTK 4.1, such as Ubuntu 24.04 or newer.
 
-OpenLTO was built and tested with one drive, an **HP StoreEver LTO-6 Ultrium 6250** on an LSI SAS2308 card. Other LTO-5 and later drives use the same commands and should work, but nobody has tried them yet. Start with a tape you don't need.
+OpenLTO was built and tested with one drive, an **HP StoreEver LTO-6 Ultrium 6250** on an LSI SAS2308 card. Other LTO-5 and later drives use the same commands and should work, but they haven't been tried yet. Start with a tape you don't need.
 
 No drive yet? OpenLTO has practice tapes, which are folders on your computer that behave like real tapes.
 
@@ -123,7 +123,12 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 
 **[Download OpenLTO](https://github.com/russellmm/OpenLTO/releases/latest)** for Windows or Linux, or [build it yourself](#build-it-yourself).
 
-**Windows:** run `OpenLTO-Setup.exe` and follow the steps. Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. To remove it, use **Installed apps** in Windows' settings; your list of tapes and backups stays. Previews of your photos and videos are made by a separate process without those rights. To update, close OpenLTO and run the newer setup file. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+**Windows:** run `OpenLTO-Setup.exe` and follow the steps. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
+
+- Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights.
+- Automatic backups need OpenLTO to be running. If you turn on **Keep OpenLTO running when I close its window** in Settings, it also starts when you sign in. Windows lists it with your other startup apps in Task Manager.
+- To update, close OpenLTO and run the newer setup file. If its icon is next to the clock, quit it from the icon's menu first.
+- To remove it, use **Installed apps** in Windows' settings. Your list of tapes and backups stays.
 
 **Linux (Ubuntu 24.04 or newer):** download the `.deb`, open a terminal in that folder, and install it:
 
@@ -164,7 +169,7 @@ There's also a command line: `cargo run --release -p openlto-cli -- help`.
 - Permissions, links and extended attributes aren't saved yet, only files, folders and their dates. Links that another program put on a tape can be restored on Linux.
 - Files from the internet: with a plain link, the website has to say how large the file is, and OpenLTO can only be sure of the contents if you paste in a checksum. It takes links to files, not whole websites. If you keep a second copy, the files are downloaded twice. Your Hugging Face token is saved with OpenLTO's other data on your computer. On a real tape, it's been tried with a model of 510 GB, including two files of 101 GB that were larger than the memory for downloads. A slow connection is still to come.
 - OpenLTO works with one drive at a time, and not with tape libraries or autoloaders.
-- Tape encryption keys are yours to keep. If you lose a key, nobody can read the tapes that use it, so OpenLTO makes you save a copy before you can use it.
+- Tape encryption keys are yours to keep. If you lose a key, the tapes that use it can't be read anymore, so OpenLTO makes you save a copy before you can use it.
 
 [PLAN.md](PLAN.md) lists every feature and whether it's done, how OpenLTO is built, and what's next.
 
