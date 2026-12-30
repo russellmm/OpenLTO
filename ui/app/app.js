@@ -264,7 +264,8 @@ const INPUTS = {
   copymemory: sayRounds,
   toolname: t => { view.toolTape = t.value; draw(); },
   spacefolder: t => { spaceFolder = t.value; draw(); },
-  timed: t => { plan.timed = t.checked; if (t.checked && !plan.when.days.length) plan.when.days = [0, 1, 2, 3, 4, 5, 6]; draw(); }, at: t => { plan.when.at = t.value; }, ontape: t => { plan.when.on_tape = t.checked; draw(); }, background: t => set({ background: t.checked }), stay: t => set({ background: t.checked }),
+  timed: t => { plan.timed = t.checked; if (t.checked && !plan.when.days.length) plan.when.days = [0, 1, 2, 3, 4, 5, 6]; draw(); }, at: t => { plan.when.at = t.value; }, ontape: t => { plan.when.on_tape = t.checked; draw(); }, signin: t => set({ sign_in: t.checked }), minimized: t => set({ minimized: t.checked }), background: t => set({ background: t.checked }),
+  stay: t => set(t.checked ? { background: true, ...(data.settings.sign_in ? {} : { sign_in: true, minimized: true }) } : { background: false, sign_in: false }),
   twice: t => { plan.twice = t.checked; if (t.checked && !plan.second && seconds().length === 1) plan.second = seconds()[0].serial; draw(); }, second: t => { plan.second = t.value; draw(); },
   always: t => set({ check: t.checked }), inuse: t => set({ snapshots: t.checked }), previews: t => set({ previews: t.checked }).then(previewsNow), slow: t => set({ real_speed: t.checked }), blocksize: t => set({ block_kb: Number(t.value) }), largeblocks: t => set({ large_blocks: t.checked }), theme: t => set({ theme: t.value }),
 };

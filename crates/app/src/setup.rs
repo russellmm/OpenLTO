@@ -32,7 +32,7 @@ const NAME: &str = match option_env!("OPENLTO_NAME") {
 };
 /// What this person's Windows starts when they sign in.
 const AT_SIGN_IN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-/// Started at sign-in, it stays out of the way.
+/// Started at sign-in. Whether it then shows its window is a setting.
 const QUIETLY: &str = "--quietly";
 
 /// What to do before there's a window.
@@ -106,7 +106,7 @@ fn start_entry(quietly: bool) -> bool {
     std::thread::spawn(move || run().is_ok()).join().unwrap_or(false)
 }
 
-/// Has Windows start OpenLTO, without its window, whenever this person signs in, or not anymore.
+/// Has Windows start OpenLTO whenever this person signs in, or not anymore.
 pub fn at_sign_in(on: bool) -> Result<(), String> {
     let place = place();
     if std::env::current_exe().ok().as_ref() != Some(&place) {

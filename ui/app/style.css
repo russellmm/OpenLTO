@@ -71,7 +71,7 @@ tr.pick{cursor:pointer}tr.pick:hover td{background:var(--tint)}
 .types label{cursor:pointer}.adder{margin-top:14px}.adder input{flex:1 1 180px;max-width:320px}.chips{margin-top:10px;gap:8px}.chips .tag{padding:4px 6px 4px 12px;font-size:14px}.chips button{border:0;background:none;padding:2px;min-height:0;border-radius:50%}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:22px}.pair select{margin-top:6px}
 .big{font-size:32px;font-weight:650;line-height:1.15;letter-spacing:-.01em}
-.opt{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.opt:first-of-type{border:0}.opt input{margin-top:3px}.opt small{display:block}.opt.inner{margin-left:29px;border:0;padding-top:0}
+.opt{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.opt:first-of-type{border:0}.opt input{margin-top:3px}.opt small{display:block}.opt:has(input:disabled){opacity:.55;cursor:default}.opt.inner{margin-left:29px;border:0;padding-top:0}
 .more{border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;color:var(--brand);font-weight:550}
 /* restore */
 .browse{display:grid;grid-template-columns:230px minmax(0,1fr) 300px;gap:20px;align-items:start}#tree{padding:10px 8px}

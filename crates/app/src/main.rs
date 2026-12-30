@@ -12,8 +12,12 @@ use openlto_service::{pictures, Service};
 use serde_json::{json, Value};
 use tauri::Manager as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
+
+/// Whether OpenLTO started without its window. The icon next to the clock then stays until it ends.
+static WITHOUT_WINDOW: AtomicBool = AtomicBool::new(false);
 
 /// Runs away from the window's own thread, because some of it takes a while.
 #[tauri::command(async)]
@@ -37,7 +41,10 @@ fn call(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String>
     }
     let Some(service) = app.try_state::<Arc<Home>>() else { return Err("OpenLTO is still looking for its data.".into()) };
     if name == "set" {
-        let (before, wanted) = (service.in_background(), args["background"] == true);
+        // While the data is being moved, nothing can be set.
+        let Some(now) = service.settings() else { return service.call(name, args) };
+        let (before, wanted) = (now.sign_in, args["sign_in"] == true);
+        let icon = args["background"] == true || WITHOUT_WINDOW.load(Ordering::Relaxed);
         // First what can go wrong, so that the setting says what's true.
         if before != wanted {
             at_sign_in(wanted)?;
@@ -49,7 +56,7 @@ fn call(app: tauri::AppHandle, name: &str, args: Value) -> Result<Value, String>
             }
         })?;
         let to_icon = app.clone();
-        let _ = app.run_on_main_thread(move || background::icon(&to_icon, wanted));
+        let _ = app.run_on_main_thread(move || background::icon(&to_icon, icon));
         return Ok(done);
     }
     service.call(name, args)
@@ -65,18 +72,20 @@ fn at_sign_in(on: bool) -> Result<(), String> {
 /// Starts working with the data.
 fn settle(app: &tauri::AppHandle, home: Home) {
     let home = Arc::new(home);
-    let on = home.in_background();
+    let settings = home.settings().unwrap_or_default();
+    // Started when somebody signed in, it stays out of the way if they want that.
+    let hidden = settings.minimized && std::env::args().any(|a| a == "--quietly");
+    WITHOUT_WINDOW.store(hidden, Ordering::Relaxed);
     let handle = app.clone();
-    background::icon(&handle, on);
+    background::icon(&handle, settings.background || hidden);
     // Windows and Linux can use the same settings, but each starts its own programs. On Windows, the installer takes away how
     // older versions started. Nothing is written if it's already right.
     if (cfg!(windows) || home.moved()) && std::env::var_os("OPENLTO_DATA").is_none() {
-        std::thread::spawn(move || drop(at_sign_in(on)));
+        std::thread::spawn(move || drop(at_sign_in(settings.sign_in)));
     }
     home.keep_time(move |news| background::tell(&handle, &news));
     app.manage(home);
-    // Started when somebody signed in, it stays out of the way.
-    if !(on && std::env::args().any(|a| a == "--quietly")) {
+    if !hidden {
         if let Some(w) = app.get_webview_window("main") {
             let _ = w.show();
         }

@@ -126,7 +126,7 @@ No drive yet? OpenLTO has practice tapes, which are folders on your computer tha
 **Windows:** run `OpenLTO-Setup.exe` and follow the steps. The setup file isn't signed, so Windows may warn you about it. If it does, choose **More info**, then **Run anyway**.
 
 - Windows only lets administrators use a tape drive, so it asks for permission once, during setup. After that, OpenLTO opens without asking. Previews of your photos and videos are made by a separate process without those rights.
-- Automatic backups need OpenLTO to be running. If you turn on **Keep OpenLTO running when I close its window** in Settings, it also starts when you sign in. Windows lists it with your other startup apps in Task Manager.
+- In Settings, you choose whether OpenLTO starts with Windows, whether it then starts minimized, and whether it keeps running when you close its window. Automatic backups need OpenLTO to be running, so turn on **Start with Windows** and **Keep OpenLTO running when I close its window** for those.
 - To update, close OpenLTO and run the newer setup file. If its icon is next to the clock, quit it from the icon's menu first.
 - To remove it, use **Installed apps** in Windows' settings. Your list of tapes and backups stays.
 

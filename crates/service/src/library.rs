@@ -247,7 +247,11 @@ pub struct Settings {
     pub real_speed: bool,
     /// Months that a tape may go without being read before somebody is reminded. 0 for no reminders.
     pub remind: u32,
-    /// OpenLTO goes on running when its window is closed, and starts when somebody signs in.
+    /// OpenLTO starts when somebody signs in.
+    pub sign_in: bool,
+    /// Started that way, it stays out of the way until somebody opens it.
+    pub minimized: bool,
+    /// OpenLTO goes on running when its window is closed.
     pub background: bool,
     /// Small pictures of photos and videos.
     pub previews: bool,
@@ -260,6 +264,18 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Up to 1.3.14, `background` was all three of these. An older version that shares this data still writes only that.
+    fn read(text: &str) -> serde_json::Result<Self> {
+        let mut saved: serde_json::Value = serde_json::from_str(text)?;
+        if let Some(all) = saved.as_object_mut() {
+            let before = all.get("background").cloned().unwrap_or(false.into());
+            for name in ["sign_in", "minimized"] {
+                all.entry(name).or_insert_with(|| before.clone());
+            }
+        }
+        serde_json::from_value(saved)
+    }
+
     /// In bytes. Anything but the small size means the usual one.
     pub fn block(&self) -> usize {
         if self.block_kb as usize * 1024 == SMALL_BLOCK_SIZE { SMALL_BLOCK_SIZE } else { BLOCK_SIZE }
@@ -268,7 +284,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { check: true, snapshots: true, theme: "system".into(), real_speed: true, remind: 12, background: false, previews: true, columns: BTreeMap::new(), block_kb: 512, large_blocks: false }
+        Settings { check: true, snapshots: true, theme: "system".into(), real_speed: true, remind: 12, sign_in: false, minimized: false, background: false, previews: true, columns: BTreeMap::new(), block_kb: 512, large_blocks: false }
     }
 }
 
@@ -364,8 +380,11 @@ impl Library {
         fs::create_dir_all(folder.join("tapes"))?;
         fs::create_dir_all(folder.join("books"))?;
         fn load<T: DeserializeOwned + Default>(path: PathBuf) -> io::Result<T> {
+            load_by(path, |s| serde_json::from_str(s))
+        }
+        fn load_by<T: Default>(path: PathBuf, read: impl Fn(&str) -> serde_json::Result<T>) -> io::Result<T> {
             match fs::read_to_string(&path) {
-                Ok(s) => match serde_json::from_str(&s) {
+                Ok(s) => match read(&s) {
                     Ok(v) => Ok(v),
                     Err(_) => {
                         // Keep it for a closer look, rather than write over it.
@@ -385,7 +404,7 @@ impl Library {
             tapes: Mutex::new(load(folder.join("tapes.json"))?),
             jobs: Mutex::new(load(folder.join("jobs.json"))?),
             activity: Mutex::new(load(folder.join("activity.json"))?),
-            settings: Mutex::new(load(folder.join("settings.json"))?),
+            settings: Mutex::new(load_by(folder.join("settings.json"), Settings::read)?),
             books: Mutex::default(),
             health: Mutex::new(load(folder.join("health.json"))?),
             damaged: Mutex::new(load(folder.join("damaged.json"))?),

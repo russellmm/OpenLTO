@@ -2482,6 +2482,37 @@ fn home(own: &Path) -> Result<Home, openlto_service::home::Trouble> {
 }
 
 #[test]
+fn settings_from_before_there_were_three() {
+    let b = Bench::new("three");
+    let own = b.dir.join("own");
+    fs::create_dir_all(&own).unwrap();
+    let three = |saved: Value| {
+        fs::write(own.join("settings.json"), saved.to_string()).unwrap();
+        let h = home(&own).unwrap();
+        let s = h.settings().unwrap();
+        // Everything else is kept.
+        assert_eq!(s.remind, 24);
+        // The window gets the same, and what it sends back is what's there the next time.
+        let mut all = h.call("everything", json!({})).unwrap()["settings"].clone();
+        assert_eq!((&all["sign_in"], &all["minimized"], &all["background"]), (&json!(s.sign_in), &json!(s.minimized), &json!(s.background)));
+        all["theme"] = json!("dark");
+        h.call("set", all).unwrap();
+        drop(h);
+        let again = home(&own).unwrap().settings().unwrap();
+        assert_eq!((again.sign_in, again.minimized, again.background, again.theme.as_str()), (s.sign_in, s.minimized, s.background, "dark"));
+        (s.sign_in, s.minimized, s.background)
+    };
+    // One switch was for all of it.
+    assert_eq!(three(json!({ "remind": 24, "background": true })), (true, true, true));
+    assert_eq!(three(json!({ "remind": 24, "background": false })), (false, false, false));
+    assert_eq!(three(json!({ "remind": 24 })), (false, false, false));
+    // Each on its own.
+    assert_eq!(three(json!({ "remind": 24, "sign_in": false, "minimized": false, "background": true })), (false, false, true));
+    assert_eq!(three(json!({ "remind": 24, "sign_in": true, "minimized": false, "background": false })), (true, false, false));
+    assert_eq!(three(json!({ "remind": 24, "sign_in": true, "minimized": true, "background": false })), (true, true, false));
+}
+
+#[test]
 fn moving_the_data() {
     let b = Bench::new("moving");
     let (own, disk) = (b.dir.join("own"), b.dir.join("disk"));

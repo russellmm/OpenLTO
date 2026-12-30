@@ -2,13 +2,13 @@
 
 **Goal:** a complete LTO backup and restore program with a graphical interface, for Windows and Linux, in Rust and Tauri v2.
 
-**Status (2026-12-29, version 1.3.14):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
+**Status (2026-12-30, version 1.3.15):** every planned feature for 1.0 is built. Backups, checks, restores, encryption, copying a tape and continuing on a second tape work on the real drive under Windows. On Linux, backups and checks of up to 221 GB and small restores work on the real drive as well, since 1.3.1. The largest backup so far was 1.90 TB. What's left is mostly testing: see "Before relying on it".
 
 ## The short version
 
 - **Tapes use LTFS, the open standard format.** Any LTFS program can read them without OpenLTO. OpenLTO reads and writes LTFS itself, so there's nothing else to install.
 - **No tape driver needed.** OpenLTO talks to the drive through the SAS adapter's own driver.
-- **One program does everything.** With "Keep OpenLTO running" on, it stays next to the clock after its window is closed, starts at sign-in, and runs scheduled backups.
+- **One program does everything.** It can start with Windows (or at sign-in on Linux), stay next to the clock after its window is closed, and run scheduled backups.
 - **Every file gets a SHA-256 checksum** as it's written, stored on the tape. "Verified" means that OpenLTO read the tape back and compared.
 - **A tape can't be overwritten by accident.** OpenLTO checks the serial number right before writing, and only writes after what's there. To erase a tape with files on it, you type its name.
 - **Only what needs administrator rights has them.** On Windows, a tape drive takes them, and making previews of files from anywhere doesn't, so a second process without them does that (1.0.8).
@@ -105,6 +105,7 @@
 | The last known condition of the tape in the drive | Done | |
 | Cleaning: says when it's needed, and follows it | Done | |
 | Quick check, full test with speeds, and a report to save | Done | The report includes how each tape did lately |
+| Start with Windows, start minimized, and keep running when the window is closed: each on its own | Done | Since 1.3.15. Before, one setting was for all of it. On Linux, the first one is "Start when I sign in" |
 | The day of the build next to every version number | Done | Since 1.3.3. `VERSION` in `crates/engine/src/lib.rs`; the build scripts set `OPENLTO_BUILT` |
 | Temperature of the SAS card | Done | Also while the tape drive is off. Windows: LSI SAS2 cards (since 1.0.10). Linux 7.3 or newer: from the driver's own sensor in `/sys`, without root (since 1.3.2) |
 | The drive's readings for other programs, such as a hardware monitor | Done | Since 1.3.13. A program that asks the drive during a backup could catch the news about a failed write, which the drive only gives once. So as long as OpenLTO has the drive open, a small text file says so, with the temperature, warnings and history that OpenLTO heard: `crates/bridge/src/share.rs`. No extra commands go to the drive |

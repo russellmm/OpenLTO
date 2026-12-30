@@ -31,6 +31,7 @@ use job::Running;
 use keys::Keys;
 use previews::Previews;
 use library::{Amounts, KnownJob, Library};
+pub use library::Settings;
 use openlto_engine::web::is_address;
 use openlto_engine::{Choice, Existing};
 use real::{Computer, Door, Real};
@@ -195,8 +196,12 @@ impl Service {
         self.planner.news()
     }
 
+    pub fn settings(&self) -> Settings {
+        self.library.settings()
+    }
+
     pub fn in_background(&self) -> bool {
-        self.library.settings().background
+        self.settings().background
     }
 
     /// The usual place for that.

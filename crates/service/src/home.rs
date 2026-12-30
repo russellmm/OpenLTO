@@ -284,6 +284,11 @@ impl Home {
         self.with(|o| o.folder != self.own)
     }
 
+    /// None while the data is being moved.
+    pub fn settings(&self) -> Option<crate::Settings> {
+        (!self.moving()).then(|| self.with(|o| o.service.settings()))
+    }
+
     pub fn in_background(&self) -> bool {
         !self.moving() && self.with(|o| o.service.in_background())
     }

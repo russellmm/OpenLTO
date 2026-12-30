@@ -75,7 +75,7 @@ fn message(_: &AppHandle, news: &News) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Has the desktop start OpenLTO, without its window, whenever this person signs in, or not anymore.
+/// Has the desktop start OpenLTO whenever this person signs in, or not anymore.
 #[cfg(not(windows))]
 pub fn at_sign_in(on: bool) -> Result<(), String> {
     let set = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);

@@ -177,13 +177,25 @@ function safetyCard() {
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+/** Whether OpenLTO runs whenever the computer does, as automatic backups need. */
+const staysOn = () => data.settings.sign_in && data.settings.background;
+/** How OpenLTO starts, and what closing its window does. */
+function startingCard() {
+  const s = data.settings, option = (id, on, name, text, off) => html`<label class="opt"><input type="checkbox" id="${id}" ${on ? raw('checked') : ''} ${off ? raw('disabled') : ''}><span><b>${name}</b><small>${text}</small></span></label>`;
+  const icon = data.windows ? 'Look for its icon in the notification area, next to the clock.' : 'Look for its icon in the bar with the clock. If your desktop doesn’t show one, open OpenLTO again to bring the window back.';
+  return html`<section class="card" data-key="starting"><h2 style="margin-bottom:6px">Starting and closing</h2>
+    ${option('signin', s.sign_in, data.windows ? 'Start with Windows' : 'Start when I sign in', data.windows ? 'OpenLTO starts when you sign in to Windows.' : 'OpenLTO starts together with your desktop.')}
+    ${option('minimized', s.minimized, 'Start minimized', data.windows ? 'When OpenLTO starts with Windows, you only see its icon next to the clock. If you open it yourself, its window always shows.' : 'When OpenLTO starts at sign-in, its window stays closed. If you open it yourself, its window always shows.', !s.sign_in)}
+    ${option('background', s.background, 'Keep OpenLTO running when I close its window', icon)}
+    ${s.sign_in && s.background ? '' : html`<p class="soft" style="margin-top:6px">Automatic backups need both “${data.windows ? 'Start with Windows' : 'Start when I sign in'}” and “Keep OpenLTO running when I close its window” turned on, because they only run while OpenLTO is running.</p>`}</section>`;
+}
 /** When this backup starts by itself. */
 function whenPart() {
   const w = plan.when, auto = plan.timed || w.on_tape;
   return html`<div data-key="when"><h2 style="margin:18px 0 6px">Run automatically</h2><label class="opt"><input type="checkbox" id="timed" ${plan.timed ? raw('checked') : ''}><span><b>On certain days</b><small>If the computer is off or the tape isn’t in the drive, it runs as soon as possible.</small></span></label>
     ${plan.timed ? html`<div class="row inner" data-key="days" style="margin:0 0 12px 29px;gap:6px">${DAYS.map((d, i) => html`<button type="button" class="day" data-day="${i}" aria-pressed="${w.days.includes(i)}">${d}</button>`)}<label for="at" class="soft" style="margin-left:10px">at</label><input type="time" id="at" value="${w.at}" style="width:auto"></div>` : ''}
     <label class="opt"><input type="checkbox" id="ontape" ${w.on_tape ? raw('checked') : ''}><span><b>When I insert its tape</b><small>OpenLTO updates that tape automatically. You have 30 seconds to cancel.</small></span></label>
-    ${auto ? html`<label class="opt" data-key="stay"><input type="checkbox" id="stay" ${data.settings.background ? raw('checked') : ''}><span><b>Keep OpenLTO running in the background</b><small>Automatic backups only run while OpenLTO is running. With this on, it starts when you sign in to your computer, and keeps running after you close the window.</small></span></label>` : ''}</div>`;
+    ${auto ? html`<label class="opt" data-key="stay"><input type="checkbox" id="stay" ${staysOn() ? raw('checked') : ''}><span><b>Keep OpenLTO running in the background</b><small>Automatic backups only run while OpenLTO is running. With this on, it starts when you sign in to your computer, and keeps running after you close the window.</small></span></label>` : ''}</div>`;
 }
 /** A time that's still to come. */
 const upcoming = seconds => { const d = new Date(seconds * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5), clock = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); return `${days === 0 ? 'today' : days === 1 ? 'tomorrow' : d.toLocaleDateString('en-US', { weekday: 'long' })} at ${clock}`; };
@@ -256,7 +268,7 @@ const PAGES = {
   },
   settings() {
     return page([head('Settings', 'Most people never need to change these.'), html`<section class="card"><h2 style="margin-bottom:6px">Backups</h2><label class="opt"><input type="checkbox" id="always" ${data.settings.check ? raw('checked') : ''}><span><b>Check new backups when they’re done</b><small>Reads every file back from the tape. You can still turn it off for a single backup.</small></span></label>${data.windows ? html`<label class="opt"><input type="checkbox" id="inuse" ${data.settings.snapshots ? raw('checked') : ''}><span><b>Back up files that other programs are using</b><small>Such as Lightroom catalogs, databases and mailboxes. When OpenLTO finds a file that’s in use, it copies it from a temporary Windows snapshot. This doesn’t work on network drives.</small></span></label>` : ''}</section>
-      <section class="card" data-key="background"><h2 style="margin-bottom:6px">In the background</h2><label class="opt"><input type="checkbox" id="background" ${data.settings.background ? raw('checked') : ''}><span><b>Keep OpenLTO running when I close its window</b><small>OpenLTO also starts when you sign in to your computer. Automatic backups need this. ${data.windows ? 'Look for its icon in the notification area, next to the clock.' : 'Look for its icon in the bar with the clock. If your desktop doesn’t show one, open OpenLTO again to bring the window back.'}</small></span></label></section>
+      ${startingCard()}
       <section class="card" data-key="blocks"><h2 style="margin-bottom:6px">Tape blocks</h2><p class="soft" style="margin-bottom:10px">Tapes are written in blocks of one size. A tape keeps its block size until it’s erased, and OpenLTO reads both.</p><label for="blocksize" class="soft">Block size for new and erased tapes</label><select id="blocksize" style="max-width:320px;margin-top:6px;display:block">${[[512, '512 KB (recommended)'], [256, '256 KB']].map(([v, n]) => html`<option value="${v}" ${data.settings.block_kb === v ? raw('selected') : ''}>${n}</option>`)}</select>${data.windows ? '' : html`<label class="opt" style="margin-top:10px"><input type="checkbox" id="largeblocks" ${data.settings.large_blocks ? raw('checked') : ''}><span><b>Allow 512 KB blocks on Linux</b><small>Required for compatibility with tapes written with 512 KB blocks if your drive is connected through Thunderbolt, where Linux limits each block to 256 KB. It works with LSI SAS2 cards. Only while OpenLTO uses such a tape, a small part of it runs with administrator rights. All it can do is read and write blocks on the tape.</small></span></label>`}<p style="margin-top:10px">${see('blocks', 'Which block size should I use?')}</p></section>
       ${onlineCard()}
       ${previewsCard()}
